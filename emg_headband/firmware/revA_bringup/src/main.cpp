@@ -217,11 +217,17 @@ static void cmdInfo() {
 }
 
 static bool cmdSupply(bool verbose) {
+  // measure() makes c the live config, so keep the user's settings to put back.
+  const ads::Config saved = cfg;
   ads::Config c = cfg;
   c.nch = 3; c.gain = 1; c.mux = ads::MUX_MVDD; c.rld = false; c.leadoff = false;
   c.testSignal = false;
   Stats st;
-  if (!measure(c, 0.2f, 0.5f, st)) { Serial.println("supply: no data (DRDY?)"); return false; }
+  if (!measure(c, 0.2f, 0.5f, st)) {
+    Serial.println("supply: no data (DRDY?)");
+    applyConfig(saved);
+    return false;
+  }
   const double avdd = 2.0 * st.mean(0) / 1e6;  // CH1/CH2: (AVDD + AVSS) / 2
   const double dvdd = 4.0 * st.mean(2) / 1e6;  // CH3: DVDD / 4
   c.nch = 1; c.mux = ads::MUX_TEMP;
@@ -234,36 +240,61 @@ static bool cmdSupply(bool verbose) {
                 "  die temp=%.1f C [%s]\n", avdd, okA ? "PASS" : "FAIL", dvdd,
                 okD ? "PASS" : "FAIL", tempC, okT ? "PASS" : "CHECK");
   (void)verbose;
-  applyConfig(cfg);
+  applyConfig(saved);
   return okA && okD;
 }
 
+// Rev A ties TESTP_PACE_OUT1/2 to AVDD. The internal test signal is driven out on those
+// pins, so the tie loads it: board #1 read 0.2-0.7 mVpp, different on each channel,
+// instead of 2 mVpp. Its amplitude can't be checked on Rev A, so this reports it as a
+// known limitation and fails only a channel that doesn't respond at all.
+static constexpr bool TEST_PINS_TIED_TO_AVDD = true;  // Rev A; float them on Rev B
+
 static bool cmdTestSignal() {
+  const ads::Config saved = cfg;
   ads::Config c = cfg;
   c.nch = 3; c.mux = ads::MUX_TEST; c.testSignal = true; c.rld = false; c.leadoff = false;
   Stats st;
   // ~1 Hz square wave: measure 3 s so several edges are seen.
-  if (!measure(c, 0.3f, 3.0f, st)) { Serial.println("testsig: no data"); return false; }
+  if (!measure(c, 0.3f, 3.0f, st)) {
+    Serial.println("testsig: no data");
+    applyConfig(saved);
+    return false;
+  }
   bool ok = true;
   for (int i = 0; i < 3; i++) {
     const double ppmV = st.pp(i) / 1000.0;
-    const bool pass = ppmV > 1.8 && ppmV < 2.3;
-    ok &= pass;
-    Serial.printf("testsig CH%d: %.3f mVpp [%s, expect ~2.0 mVpp]\n", i + 1, ppmV,
-                  pass ? "PASS" : "FAIL");
+    if (TEST_PINS_TIED_TO_AVDD) {
+      // Shorted-input noise is ~0.01 mVpp, so under 0.05 mVpp means no test signal at all.
+      const bool responds = ppmV > 0.05;
+      ok &= responds;
+      Serial.printf("testsig CH%d: %.3f mVpp [%s]\n", i + 1, ppmV,
+                    responds ? "REV A LIMIT, amplitude not checked: TESTP/N tied to AVDD"
+                             : "FAIL, no test signal on this channel");
+    } else {
+      const bool pass = ppmV > 1.8 && ppmV < 2.3;
+      ok &= pass;
+      Serial.printf("testsig CH%d: %.3f mVpp [%s, expect ~2.0 mVpp]\n", i + 1, ppmV,
+                    pass ? "PASS" : "FAIL");
+    }
   }
-  applyConfig(cfg);
+  applyConfig(saved);
   return ok;
 }
 
 // external=false: inputs shorted inside the ADS1298 (MUX=001), tests the ADC alone.
 // external=true: normal inputs; short TRS tip+ring+sleeve (or the flex pads) yourself.
 static bool cmdNoise(bool external) {
+  const ads::Config saved = cfg;
   ads::Config c = cfg;
   c.nch = 3; c.mux = external ? ads::MUX_NORMAL : ads::MUX_SHORT; c.testSignal = false;
   c.leadoff = false;
   Stats st;
-  if (!measure(c, 1.0f, 5.0f, st)) { Serial.println("noise: no data"); return false; }
+  if (!measure(c, 1.0f, 5.0f, st)) {
+    Serial.println("noise: no data");
+    applyConfig(saved);
+    return false;
+  }
   bool ok = true;
   Serial.printf("noise (%s, gain %d, %d SPS, 5 s):\n",
                 external ? "external short, normal inputs" : "internal short", c.gain, c.rate);
@@ -276,7 +307,7 @@ static bool cmdNoise(bool external) {
                   "20-450 Hz %.2f uVrms [%s]\n", i + 1, st.mean(i), wide, st.pp(i), band,
                   pass ? "PASS" : "HIGH");
   }
-  applyConfig(cfg);
+  applyConfig(saved);
   return ok;
 }
 

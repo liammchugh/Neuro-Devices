@@ -105,7 +105,7 @@ Type `selftest` in the monitor. The firmware runs these and prints PASS/FAIL:
 | AVDD via ADS1298 | 2.90–3.10 V | LP5907 (U6), C101/C118 |
 | DVDD via ADS1298 | 3.20–3.40 V | AP2112 (U9) |
 | Die temperature | room temp + a few °C | very high: something on U1 is shorted |
-| Internal test signal, CH1–3 | about 2.0 mVpp each, all equal | One channel off: that channel's PGA/joints. All exactly half: tell me, it's my amplitude assumption, not the board. |
+| Internal test signal, CH1–3 | Rev A: each channel shows a square wave (prints `REV A LIMIT`). Board #1 read 0.24–0.55 mVpp. | `FAIL, no test signal`: that channel's PGA or joints. The amplitude can't be checked on Rev A because TESTP_PACE_OUT1/2 are tied to AVDD, which loads the signal. Float them on Rev B and expect 2.0 mVpp. |
 | Input-short noise, CH1–3 | 20–450 Hz under 2 µVrms; broadband under 5 µVrms | Reference caps (C112/C113 VREFP, C114 VCAP1, C115–C117), AVDD noise |
 
 The noise limits are my guide numbers, not datasheet guarantees. A healthy
