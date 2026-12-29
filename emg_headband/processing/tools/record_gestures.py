@@ -4,6 +4,11 @@
     python tools/record_gestures.py --name forehead --placement "flex: CH1 R frontalis, CH2 corrugator, CH3 L temporalis, REF midline"
     python tools/record_gestures.py --name forearm --gestures fist --reps 5
     python tools/record_gestures.py --check          # 10 s of rest: noise and lead-off, no file
+    python tools/record_gestures.py --sim --name test --start   # SYNTHETIC board, no hardware
+
+With --sim a simulated wearer follows the cues (0.3 s reaction time), so the
+whole record -> evaluate path can be tried without electrodes. Those files
+are named SIM_..., and marked "synthetic": true.
 
 The terminal shows each cue (gesture and effort level) for 2 s, then REST.
 Keep your face relaxed between cues and look at the screen.
@@ -25,6 +30,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from emgproc.filters import Preprocess, run  # noqa: E402
 from emgproc.protocol import GESTURES, LEVELS, make_protocol, protocol_length  # noqa: E402
 from emgproc.session import Session  # noqa: E402
+from emgproc.simsource import SimStream  # noqa: E402
 from emgproc.stream import Stream  # noqa: E402
 
 CUE_TEXT = dict(GESTURES, fist="Make a fist", wrist="Bend your wrist up")
@@ -72,16 +78,19 @@ def main():
     ap.add_argument("--check", action="store_true")
     ap.add_argument("--yes", action="store_true", help="skip the safety question")
     ap.add_argument("--out", default="data")
+    ap.add_argument("--sim", action="store_true", help="SYNTHETIC board: no hardware, wearer follows cues")
+    ap.add_argument("--start", action="store_true", help="don't wait for Enter")
     a = ap.parse_args()
 
-    if not a.yes:
+    if not a.yes and not a.sim:
         ans = input("Electrodes on skin? Laptop on battery, charger unplugged, no guitar gear "
                     "connected? [y/N] ")
         if ans.strip().lower() != "y":
             sys.exit("Unplug the charger and any instrument gear first.")
 
     setup = ["ch 3", f"mains {a.mains}", "rld on", "leadoff on" if (a.leadoff or a.check) else "leadoff off"]
-    st = Stream(a.port, setup)
+    st = SimStream(mains=a.mains) if a.sim else Stream(a.port, setup)
+    sim = st.set_intent if a.sim else (lambda *args, **kw: None)
     chunks, actual = [], []
     try:
         if a.check:
@@ -90,7 +99,8 @@ def main():
         labels = make_protocol(a.gestures, a.levels, a.reps, a.hold, a.rest, seed=int(time.time()))
         total = protocol_length(labels)
         print(f"{st.ser.port}: {st.fs:.0f} Hz, {st.nch} ch. {len(labels)} cues, {total / 60:.1f} min.")
-        input("Press Enter to start. ")
+        if not a.start:
+            input("Press Enter to start. ")
         st.read()                               # drop anything before t=0
         t0_samples = st.samples
         cues = iter(labels + [None])
@@ -108,8 +118,10 @@ def main():
                 banner(f"{CUE_TEXT.get(cue['gesture'], cue['gesture']).upper()}  ({lvl})",
                        f"{len(actual) + 1}/{len(labels)}")
                 showing = dict(cue, start=round(t, 4))
+                sim(cue["gesture"], lvl)
             elif showing is not None and t >= cue["end"]:
                 actual.append(dict(showing, end=round(t, 4)))
+                sim(None)
                 banner("rest", f"next in ~{a.rest:.0f} s   |   {len(actual)}/{len(labels)} done")
                 showing = None
                 cue = next(cues)
@@ -127,11 +139,15 @@ def main():
         return
     uv = np.vstack([c[0] for c in chunks])
     loff = np.vstack([c[1] for c in chunks])
-    meta = {"synthetic": False, "board": "Rev A", "header": st.header, "mains": a.mains,
+    meta = {"synthetic": bool(a.sim), "board": "SYNTHETIC (simsource)" if a.sim else "Rev A", "header": st.header, "mains": a.mains,
             "placement": a.placement, "leadoff": a.leadoff, "missing_samples": missing,
             "bad_frames": bad, "recorded": datetime.now().isoformat(timespec="seconds"),
             "hold_s": a.hold, "rest_s": a.rest}
-    stem = Path(a.out) / f"{datetime.now():%Y-%m-%d_%H%M}_{a.name}"
+    if a.sim:
+        meta["placement"] = "synthetic: ch1 frontalis, ch2 corrugator, ch3 temporalis"
+        meta["note"] = "SYNTHETIC DATA, NOT A RECORDING"
+    prefix = "SIM_" if a.sim else ""
+    stem = Path(a.out) / f"{prefix}{datetime.now():%Y-%m-%d_%H%M}_{a.name}"
     Session(uv=uv, fs=st.fs, labels=actual, meta=meta, loff=loff).save(stem)
     print(f"saved {stem}.npz/.json: {len(uv) / st.fs:.0f} s, {len(actual)} cues, "
           f"missing samples {missing}, bad frames {bad}")

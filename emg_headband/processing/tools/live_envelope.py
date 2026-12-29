@@ -4,6 +4,11 @@
     python tools/live_envelope.py                      # rect+LP 5 Hz
     python tools/live_envelope.py --method rms --win 0.1
     python tools/live_envelope.py --method tkeo
+    python tools/live_envelope.py --sim                # SYNTHETIC board, you drive it with keys
+    python tools/live_envelope.py --sim --auto         # SYNTHETIC board doing random gestures
+
+With --sim, hold a key in the plot window: 1 = brow raise, 2 = frown,
+3 = jaw clench; q / w / e set light / medium / strong. Let go to relax.
 
 Top: 20-450 Hz EMG per channel. Bottom: the causal envelope, plus a 0-1
 "pedal" value per channel scaled between the rest level (calibrated in the
@@ -22,6 +27,8 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from emgproc import filters as flt  # noqa: E402
+from emgproc.protocol import LEVELS  # noqa: E402
+from emgproc.simsource import SimStream  # noqa: E402
 from emgproc.stream import Stream  # noqa: E402
 
 
@@ -34,11 +41,14 @@ def main():
     ap.add_argument("--full", type=float, default=200.0, help="envelope µV that maps to pedal 1.0")
     ap.add_argument("--mains", type=int, default=60)
     ap.add_argument("--window", type=float, default=6.0)
+    ap.add_argument("--sim", action="store_true", help="SYNTHETIC board, driven by keys 1/2/3")
+    ap.add_argument("--auto", action="store_true", help="with --sim: random gestures every few s")
     a = ap.parse_args()
 
     import matplotlib.pyplot as plt
 
-    st = Stream(a.port, ["ch 3", f"mains {a.mains}", "rld on", "leadoff off"])
+    st = SimStream(mains=a.mains) if a.sim else Stream(a.port, ["ch 3", f"mains {a.mains}", "rld on",
+                                                                  "leadoff off"])
     fs, nch = st.fs, st.nch
     pre = flt.Preprocess(fs, nch, a.mains)
     env = {"rect": lambda: flt.RectLP(fs, nch, a.fc), "rms": lambda: flt.MovingRMS(fs, nch, a.win),
@@ -62,11 +72,44 @@ def main():
     for ax in axes:
         ax.grid(alpha=0.3)
     axes[-1].set_xlim(t[0], 0)
-    fig.suptitle(f"Rev A live processing ({st.ser.port}, causal, {fs:.0f} Hz)")
+    fig.suptitle(f"Rev A live processing ({st.ser.port}, causal, {fs:.0f} Hz)"
+                 + ("  [SYNTHETIC: hold 1 brow, 2 frown, 3 jaw; q/w/e = light/medium/strong]"
+                    if a.sim else ""), fontsize=10)
+    keymap = {"1": "brow", "2": "frown", "3": "jaw"}
+    state = {"level": "medium", "held": None, "next_auto": time.time() + 4, "auto_on": False}
+
+    def on_press(ev):
+        if ev.key in ("q", "w", "e"):
+            state["level"] = LEVELS["qwe".index(ev.key)]
+        elif ev.key in keymap and state["held"] != ev.key:
+            state["held"] = ev.key
+            st.set_intent(keymap[ev.key], state["level"])
+
+    def on_release(ev):
+        if ev.key == state["held"]:
+            state["held"] = None
+            st.set_intent(None)
+
+    if a.sim:
+        fig.canvas.mpl_connect("key_press_event", on_press)
+        fig.canvas.mpl_connect("key_release_event", on_release)
+        for k in ("q", "w", "e", "s", "l"):                 # free these keys from matplotlib shortcuts
+            for name, keys in plt.rcParams.items():
+                if name.startswith("keymap.") and k in keys:
+                    keys.remove(k)
     fig.tight_layout()
     plt.ion(); plt.show()
     try:
         while plt.fignum_exists(fig.number):
+            if a.sim and a.auto and time.time() >= state["next_auto"]:
+                rng = np.random.default_rng()
+                if state["auto_on"]:
+                    st.set_intent(None)
+                    state["next_auto"] = time.time() + rng.uniform(1.5, 3.0)
+                else:
+                    st.set_intent(rng.choice(list(keymap.values())), rng.choice(LEVELS))
+                    state["next_auto"] = time.time() + rng.uniform(1.0, 2.5)
+                state["auto_on"] = not state["auto_on"]
             uv, _ = st.read()
             if len(uv):
                 e = pre.process(uv)

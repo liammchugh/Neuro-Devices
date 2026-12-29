@@ -15,10 +15,14 @@ emgproc/            library
   evaluate.py         quality, activation/crosstalk, envelope delay/ripple/level order, LDA
   report.py           report.md + figures
   synthetic.py        SYNTHETIC sessions for testing the code (marked synthetic everywhere)
+  simsource.py        SYNTHETIC real-time board (same interface as stream.py) for --sim
+  pedal.py            PROTOTYPE: gesture + envelope -> 0-1 pedal parameter values
 tools/
   record_gestures.py  guided, labelled recording
   evaluate_session.py report for a session (or --synthetic)
   live_envelope.py    live EMG + envelope + a 0-1 "pedal" value per channel
+  walkthrough.py      one figure per stage, raw -> pedal value (see PIPELINE.md)
+docs/walkthrough/     those figures, from synthetic data
 tests/                pytest on synthetic data
 ```
 
@@ -31,11 +35,26 @@ The firmware's own filtered plot (no processing here) is
 cd emg_headband/processing
 python3 -m venv .venv && . .venv/bin/activate
 pip install -r requirements.txt
-python -m pytest tests            # 6 tests, synthetic data
+python -m pytest tests            # 8 tests, synthetic data
 ```
 
 Only one program can hold the board's serial port: close any monitor, plotter
 or the Arduino IDE first.
+
+## Try it without hardware
+
+Every tool runs against a simulated board with `--sim`. A simulated wearer
+follows the recorder's cues, or your key presses in the live view. Files
+are named `SIM_...` and marked synthetic. **[PIPELINE.md](PIPELINE.md)** walks
+through each processing stage with figures, and says which stages exist and
+which are only planned.
+
+```sh
+python tools/walkthrough.py                          # figures + explanation per stage
+python tools/live_envelope.py --sim                  # hold 1/2/3 = brow/frown/jaw, q/w/e = effort
+python tools/record_gestures.py --sim --name test    # full recorder, simulated wearer
+python tools/evaluate_session.py data/SIM_<...>_test
+```
 
 ## Safety
 

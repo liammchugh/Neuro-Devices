@@ -2,7 +2,7 @@
 
 Makes a session that follows the gesture protocol, with:
 - 1 µVrms white amplifier noise and mains hum at 60 Hz and harmonics,
-- slow electrode drift,
+- electrode DC offset (up to ±30 mV) and slow drift,
 - each gesture as band-limited noise (most power 50-150 Hz) whose RMS
   follows the effort level, mixed into the channels by a made-up crosstalk
   matrix, with a 0.3 s simulated reaction delay after the cue.
@@ -36,6 +36,7 @@ def make_session(seed: int = 0, fs: float = 4000.0, reps: int = 3, mains: float 
         x += (hum_uv / k) * np.sin(2 * np.pi * mains * k * t[:, None] + rng.uniform(0, 6.3, nch))
     drift = signal.sosfilt(signal.butter(1, 0.3, fs=fs, output="sos"), rng.normal(0, 400, (n, nch)), axis=0)
     x += drift
+    x += rng.uniform(-30_000, 30_000, nch)                                  # electrode DC offset, ±30 mV
 
     emg_shape = signal.butter(2, [50, 150], btype="bandpass", fs=fs, output="sos")
     src = signal.sosfilt(emg_shape, rng.normal(0, 1, (n, len(MIX))), axis=0)

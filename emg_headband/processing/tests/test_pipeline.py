@@ -71,3 +71,35 @@ def test_stream_parse():
         frames += b"\xa5\x5a" + body + bytes([x])
     idx, loff, cnt, rest, bad = parse(b"junk" + frames + b"\xa5")
     assert idx == [0, 1, 2] and cnt[0] == [-5, 7, 1 << 20] and bad == 0 and rest == b"\xa5"
+
+
+def test_simstream_follows_intent():
+    """The SYNTHETIC real-time board goes quiet at rest and lights the right channel on intent."""
+    import time
+    from emgproc.simsource import SimStream
+    st = SimStream(seed=1)
+    try:
+        time.sleep(1.0); st.read()
+        time.sleep(0.6); rest_uv, _ = st.read()
+        st.set_intent("jaw", "strong")
+        time.sleep(1.2); act_uv, _ = st.read()
+    finally:
+        st.close()
+    pre = flt.Preprocess(st.fs, 3)
+    flt.run(pre, rest_uv)
+    act = flt.run(pre, act_uv)[int(0.6 * st.fs):]
+    assert act.std(axis=0)[2] > 50 * 0.5            # jaw lands on CH3
+    assert np.argmax(act.std(axis=0)) == 2
+    assert st.missing == 0 and len(rest_uv) > 0.4 * st.fs
+
+
+def test_pedal_mapper_debounces_and_scales():
+    from emgproc.pedal import GatedMapper
+    m = GatedMapper(["brow", "jaw"], {"brow": 0, "jaw": 2}, np.zeros(3), np.full(3, 100.0), hold=3)
+    env = np.array([50.0, 0, 0])
+    _, v = m.step("brow", env); assert v[0] == 0           # one window is not enough
+    m.step("brow", env); a, v = m.step("brow", env)
+    assert a == "brow" and 0 < v[0] <= 0.5 and v[1] == 0
+    for _ in range(40):
+        _, v = m.step("brow", env)
+    assert abs(v[0] - 0.5) < 0.01
