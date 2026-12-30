@@ -41,6 +41,15 @@ python -m pytest tests            # 8 tests, synthetic data
 Only one program can hold the board's serial port: close any monitor, plotter
 or the Arduino IDE first.
 
+## Pipeline lab (browser)
+
+`lab/index.html` is an interactive page with the same chain written in JavaScript:
+synthetic source, filters, envelopes, features, LDA and the pedal mapper. Pick a
+stage, move its settings and watch the scope, metrics, classifier and pedal
+knobs change. It has a live mode driven by keys 1/2/3 and loads a
+`revA_host.py` CSV. Open the file in a browser; it needs no server. The Python
+package remains the reference implementation.
+
 ## Try it without hardware
 
 Every tool runs against a simulated board with `--sim`. A simulated wearer
