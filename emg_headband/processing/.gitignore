@@ -1,0 +1,4 @@
+# recordings and generated reports stay local
+data/
+reports/
+.venv/

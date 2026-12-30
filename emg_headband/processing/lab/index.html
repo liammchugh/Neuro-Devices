@@ -1,0 +1,720 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EMG pipeline lab</title>
+<meta name="claude:search" content="An interactive lab for a three-channel facial EMG processing chain: raw samples, band-pass and notch filtering, envelopes, features, an LDA gesture classifier and a pedal value. Each stage has its own scope view, controls and live metrics, on synthetic data or a recorded CSV, with a live mode driven by keys. Looks like an engineering datasheet with a cobalt title strip and oscilloscope traces.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;
+--bg:light-dark(#ffffff,#0a0d18);--ink:light-dark(#0b0b10,#e8ebf5);--mute:light-dark(#555b6e,#9aa3bd);
+--zone:light-dark(#eef2ff,#121833);--line:light-dark(#d5dcf5,#252d52);--cobalt:#1240e0;--cob2:light-dark(#1240e0,#6f8dff);
+--c0:light-dark(#9aa1b5,#5c6584);--c1:light-dark(#1f6fd6,#5aa2ff);--c2:light-dark(#e07a10,#ffa04a);--c3:light-dark(#109a5a,#38d48a);
+--warn:light-dark(#b4231a,#ff7466)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:15px/1.5 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Space Grotesk",Inter,sans-serif;font-weight:600;line-height:1.1;margin:0}
+.strip{background:var(--cobalt);color:#fff;padding:14px max(16px,3vw);display:flex;flex-wrap:wrap;gap:8px 20px;align-items:baseline}
+.strip h1{font-size:clamp(26px,3.4vw,38px)}
+.strip p{margin:0;opacity:.9;max-width:70ch}
+.src{margin-left:auto;font-weight:600;background:#fff;color:var(--cobalt);border-radius:4px;padding:2px 10px;font-size:13px}
+.src.real{background:#ffd34d;color:#000}
+.rail{display:flex;gap:6px;overflow-x:auto;padding:12px max(16px,3vw);background:var(--zone);border-bottom:1px solid var(--line)}
+.rail button{flex:none;display:flex;flex-direction:column;align-items:flex-start;gap:2px;min-height:52px;padding:7px 12px;border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:6px;font:500 14px Inter,sans-serif;cursor:pointer;text-align:left}
+.rail button[aria-pressed=true]{border-color:var(--cob2);box-shadow:inset 0 0 0 1px var(--cob2)}
+.rail button.planned{opacity:.6;border-style:dashed}
+.rail .arrow{align-self:center;color:var(--mute);flex:none}
+.chip{font-size:12px;color:var(--mute)}
+.chip b{font-weight:600}
+.st-built{color:var(--c3)}.st-measured{color:var(--c2)}.st-proto{color:var(--c1)}.st-none{color:var(--mute)}
+main{display:grid;grid-template-columns:minmax(0,1fr) minmax(280px,360px);gap:0}
+@media(max-width:900px){main{grid-template-columns:minmax(0,1fr)}}
+.scope{padding:12px max(16px,2vw) 8px;border-right:1px solid var(--line)}
+.side{padding:14px max(16px,1.6vw);background:var(--zone)}
+.side h2{font-size:24px;margin-bottom:6px}
+.side p{margin:6px 0}
+canvas{display:block;width:100%}
+#cv{height:min(52vh,460px);background:var(--bg)}
+#cv2{height:200px;margin-top:8px}
+.transport{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px}
+button.b,select,input[type=number]{font:15px Inter,sans-serif;min-height:40px;padding:6px 12px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink);cursor:pointer}
+button.b.on{background:var(--cobalt);color:#fff;border-color:var(--cobalt)}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--cob2);outline-offset:2px}
+input[type=range]{width:100%;accent-color:var(--cobalt);min-height:28px}
+#scrub{flex:1 1 160px}
+.ctl{margin:10px 0}
+.ctl label{display:flex;justify-content:space-between;gap:8px;font-size:14px;font-weight:500}
+.ctl label span{color:var(--mute);font-variant-numeric:tabular-nums}
+.ctl select{width:100%}
+.metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:12px 0}
+.metric{background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:8px 10px}
+.metric b{display:block;font:600 22px "Space Grotesk",sans-serif;color:var(--cob2)}
+.metric small{color:var(--mute);font-size:13px}
+.note{font-size:13px;color:var(--mute)}
+.keys{display:flex;gap:6px;flex-wrap:wrap}
+.keys button{flex:1 1 80px;min-height:48px;touch-action:none;user-select:none}
+.k1{border-color:var(--c1)!important}.k2{border-color:var(--c2)!important}.k3{border-color:var(--c3)!important}
+.keys button.down{color:#fff}.k1.down{background:var(--c1)}.k2.down{background:var(--c2)}.k3.down{background:var(--c3)}
+.legend{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:13px;color:var(--mute);margin:4px 0}
+.legend i{display:inline-block;width:12px;height:12px;border-radius:2px;margin-right:5px;vertical-align:-1px}
+table{border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums}
+td,th{border:1px solid var(--line);padding:4px 7px;text-align:right}
+th{font-weight:600;text-align:center}
+.scroll{overflow-x:auto}
+.pedal{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:10px 0}
+.knob{text-align:center;font-size:13px}
+.knob svg{width:100%;max-width:110px}
+.below{padding:18px max(16px,3vw) 28px;border-top:1px solid var(--line);display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:18px 28px}
+.below h3{font-size:18px;margin-bottom:4px}
+.below p{margin:4px 0;font-size:14px;color:var(--mute)}
+code{font-size:13px;overflow-wrap:anywhere}
+.hide{display:none!important}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<header class="strip">
+  <h1>EMG pipeline lab</h1>
+  <p>Follow three forehead channels from raw samples to a pedal value. Pick a stage, change its settings, and watch what moves.</p>
+  <span class="src" id="srcTag">SYNTHETIC DATA</span>
+</header>
+
+<nav class="rail" id="rail" aria-label="Pipeline stages"></nav>
+
+<main>
+  <section class="scope">
+    <div class="legend" id="legend"></div>
+    <canvas id="cv" aria-label="Scope view of the selected stage"></canvas>
+    <canvas id="cv2" aria-label="Second view of the selected stage"></canvas>
+    <div class="transport">
+      <button class="b" id="play">Play</button>
+      <input type="range" id="scrub" min="0" max="1000" value="80" aria-label="Position in session">
+      <select id="span" aria-label="Seconds shown">
+        <option value="6">6 s</option><option value="12" selected>12 s</option><option value="30">30 s</option><option value="0">All</option>
+      </select>
+      <button class="b" id="live">Live mode</button>
+    </div>
+    <div id="livebox" class="hide">
+      <p class="note">Hold a gesture (keys 1, 2, 3 or press and hold the buttons). Effort: q, w, e.</p>
+      <div class="keys">
+        <button class="b k1" data-g="0">1 · Brow raise</button>
+        <button class="b k2" data-g="1">2 · Frown</button>
+        <button class="b k3" data-g="2">3 · Jaw clench</button>
+        <select id="lvl" aria-label="Effort"><option value="light">Light</option><option value="medium" selected>Medium</option><option value="strong">Strong</option></select>
+      </div>
+    </div>
+  </section>
+  <aside class="side" id="side"></aside>
+</main>
+
+<section class="below">
+  <div>
+    <h3>What the data is</h3>
+    <p>By default the page generates the synthetic session it describes: 18 cued gestures (brow, frown, jaw at three efforts, two reps), amplifier noise, mains hum, drift, electrode offset and a made-up crosstalk matrix. It mirrors <code>emgproc/synthetic.py</code>. The numbers show how the processing behaves, not how real faces behave.</p>
+  </div>
+  <div>
+    <h3>Load a recording</h3>
+    <p>A CSV from <code>tools/revA_host.py record</code> (index, loffP, loffN, ch1_uV…) at 4000 Hz. It has no gesture labels, so the classifier and pedal stages need synthetic data for now.</p>
+    <p><input type="file" id="file" accept=".csv,text/csv" aria-label="Load a CSV recording"> <button class="b" id="back" disabled>Back to synthetic</button></p>
+    <p id="fileMsg"></p>
+  </div>
+  <div>
+    <h3>Same code as the Python bench</h3>
+    <p>Filters, envelopes, features, shrinkage LDA and the pedal mapper are written to match <code>emg_headband/processing/emgproc</code>, and everything is causal. The Python side remains the reference; this page is for seeing and tuning.</p>
+  </div>
+</section>
+
+<script>
+{
+// ===================================================================== constants
+const FS = 4000, NCH = 3;
+const GN = ['brow', 'frown', 'jaw'], CLS = ['rest', ...GN];
+const LV = { light: 40, medium: 120, strong: 300 };
+const MIX0 = [[1, .35, .10], [.40, 1, .15], [.15, .20, 1]];
+
+const P = {                       // all tunable settings
+  stage: 'raw', seed: 3,
+  hum: 15, noise: 1, xtalk: 1, react: 0.3, dc: 1,
+  hp: 20, lp: 450, notch: 1, mains: 60,
+  env: 'rect', envFc: 5, rmsWin: 0.15,
+  win: 0.2, hop: 0.05, feats: ['rms', 'mav', 'wl', 'zc', 'ssc', 'logvar', 'mnf', 'mdf'], plotFeat: 'logvar', shrink: 0.2,
+  hold: 3, attack: 0.08, release: 0.4,
+  span: 12, pos: 0.08,
+};
+
+// ===================================================================== small maths
+function prng(seed) {                       // mulberry32 + Box-Muller
+  let a = seed >>> 0, spare = null;
+  const u = () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+  const n = () => { if (spare !== null) { const s = spare; spare = null; return s; } let x, y, r; do { x = 2 * u() - 1; y = 2 * u() - 1; r = x * x + y * y; } while (!r || r >= 1); const m = Math.sqrt(-2 * Math.log(r) / r); spare = y * m; return x * m; };
+  return { u, n };
+}
+function rbj(type, f, q) {                   // biquad coefficients, normalised
+  const w = 2 * Math.PI * f / FS, c = Math.cos(w), al = Math.sin(w) / (2 * q);
+  let b;
+  if (type === 'lp') b = [(1 - c) / 2, 1 - c, (1 - c) / 2];
+  else if (type === 'hp') b = [(1 + c) / 2, -(1 + c), (1 + c) / 2];
+  else b = [1, -2 * c, 1];
+  const a0 = 1 + al;
+  return { b: b.map(v => v / a0), a: [-2 * c / a0, (1 - al) / a0] };
+}
+const BW4 = [0.5412, 1.3066];                // Q of the two sections of a 4th-order Butterworth
+class Chain {                                // cascaded biquads, per channel, stateful
+  constructor(secs, nch) { this.s = secs; this.z = secs.map(() => Array.from({ length: nch }, () => [0, 0])); }
+  run(x, ch) {                               // in place on Float64Array
+    for (let k = 0; k < this.s.length; k++) {
+      const { b, a } = this.s[k], z = this.z[k][ch];
+      let z1 = z[0], z2 = z[1];
+      for (let i = 0; i < x.length; i++) { const v = x[i], y = b[0] * v + z1; z1 = b[1] * v - a[0] * y + z2; z2 = b[2] * v - a[1] * y; x[i] = y; }
+      z[0] = z1; z[1] = z2;
+    }
+  }
+}
+function preChain(p) {
+  const s = [];
+  if (p.hp > 0) BW4.forEach(q => s.push(rbj('hp', p.hp, q)));
+  if (p.lp < FS / 2) BW4.forEach(q => s.push(rbj('lp', p.lp, q)));
+  if (p.notch) for (let k = 1; p.mains * k < Math.min(500, FS * 0.475); k++) s.push(rbj('notch', p.mains * k, 30));
+  return new Chain(s, NCH);
+}
+function fft(re, im) {                       // in-place radix-2
+  const n = re.length;
+  for (let i = 1, j = 0; i < n; i++) { let bit = n >> 1; for (; j & bit; bit >>= 1) j ^= bit; j ^= bit; if (i < j) { [re[i], re[j]] = [re[j], re[i]];[im[i], im[j]] = [im[j], im[i]]; } }
+  for (let len = 2; len <= n; len <<= 1) {
+    const ang = -2 * Math.PI / len, wr = Math.cos(ang), wi = Math.sin(ang);
+    for (let i = 0; i < n; i += len) { let cr = 1, ci = 0; for (let j = 0; j < len / 2; j++) { const a = i + j, b = a + len / 2, tr = re[b] * cr - im[b] * ci, ti = re[b] * ci + im[b] * cr; re[b] = re[a] - tr; im[b] = im[a] - ti; re[a] += tr; im[a] += ti; const t = cr * wr - ci * wi; ci = cr * wi + ci * wr; cr = t; } }
+  }
+}
+const mean = a => { let s = 0; for (const v of a) s += v; return a.length ? s / a.length : 0; };
+const std = a => { const m = mean(a); let s = 0; for (const v of a) s += (v - m) ** 2; return a.length ? Math.sqrt(s / a.length) : 0; };
+const median = a => { const s = [...a].sort((x, y) => x - y); return s.length ? s[s.length >> 1] : NaN; };
+const pct = (a, q) => { const s = [...a].sort((x, y) => x - y); return s.length ? s[Math.min(s.length - 1, Math.floor(q * s.length))] : NaN; };
+
+// ===================================================================== synthetic source
+class Source {
+  constructor(p, seed) {
+    this.r = prng(seed); this.p = p; this.t = 0;
+    this.mix = MIX0.map((row, g) => row.map((v, c) => c === g ? v : v * p.xtalk));
+    this.src = new Chain([rbj('hp', 50, .7071), rbj('hp', 50, .7071), rbj('lp', 150, .7071), rbj('lp', 150, .7071)], 3);
+    const probe = new Float64Array(60000); for (let i = 0; i < probe.length; i++) probe[i] = this.r.n();
+    const tmp = new Chain(this.src.s, 1); tmp.run(probe, 0); this.scale = 1 / std(probe.subarray(8000));
+    this.phase = Array.from({ length: 5 }, () => [0, 1, 2].map(() => this.r.u() * 6.28));
+    this.dcv = [0, 1, 2].map(() => (this.r.u() * 2 - 1) * 30000 * p.dc);
+    this.drift = [0, 0, 0]; this.drift2 = [0, 0, 0]; this.da = 1 - Math.exp(-2 * Math.PI * 0.3 / FS);
+    this.gain = [0, 0, 0]; this.target = [0, 0, 0]; this.q = []; this.ga = 1 / (0.04 * FS);
+  }
+  intent(g, uv, at) { const tgt = [0, 0, 0]; if (g >= 0) tgt[g] = uv * (0.85 + 0.3 * this.r.u()); this.q.push({ at: at ?? this.t + Math.round(this.p.react * FS), tgt }); this.q.sort((a, b) => a.at - b.at); }
+  gen(n) {
+    const p = this.p, out = [0, 1, 2].map(() => new Float64Array(n)), truth = new Int8Array(n).fill(-1);
+    const s = [0, 1, 2].map(() => new Float64Array(n));
+    for (let g = 0; g < 3; g++) { for (let i = 0; i < n; i++) s[g][i] = this.r.n(); this.src.run(s[g], g); }
+    for (let i = 0; i < n; i++) {
+      const tt = (this.t + i) / FS;
+      while (this.q.length && this.q[0].at <= this.t + i) this.target = this.q.shift().tgt;
+      let top = -1, topv = 2;
+      for (let g = 0; g < 3; g++) { this.gain[g] += this.ga * (this.target[g] - this.gain[g]); if (this.gain[g] > topv) { topv = this.gain[g]; top = g; } }
+      truth[i] = top;
+      for (let c = 0; c < 3; c++) {
+        let v = p.noise * this.r.n() + this.dcv[c];
+        for (let k = 1; k <= 5; k++) v += (p.hum / k) * Math.sin(2 * Math.PI * p.mains * k * tt + this.phase[k - 1][c]);
+        this.drift[c] += this.da * (4000 * this.r.n() - this.drift[c]);   // two poles at 0.3 Hz, so no drift leaks into the EMG band
+        this.drift2[c] += this.da * (this.drift[c] - this.drift2[c]);
+        v += this.drift2[c] * 8;
+        for (let g = 0; g < 3; g++) v += s[g][i] * this.scale * this.gain[g] * this.mix[g][c];
+        out[c][i] = v;
+      }
+    }
+    this.t += n;
+    return { x: out, truth };
+  }
+}
+function protocol(seed) {                     // 3 gestures x 3 levels x 2 reps, shuffled
+  const r = prng(seed + 99), trials = [];
+  for (let rep = 0; rep < 2; rep++) for (let g = 0; g < 3; g++) for (const lv of ['light', 'medium', 'strong']) trials.push({ g, lv, rep });
+  for (let i = trials.length - 1; i > 0; i--) { const j = Math.floor(r.u() * (i + 1));[trials[i], trials[j]] = [trials[j], trials[i]]; }
+  let t = 3; return trials.map(tr => { const o = { ...tr, start: t, end: t + 2 }; t += 2 + 2.5 + (r.u() - .5); return o; });
+}
+
+// ===================================================================== envelopes
+function makeEnv(p) {
+  if (p.env === 'rms') {
+    const n = Math.max(1, Math.round(p.rmsWin * FS)), ring = [0, 1, 2].map(() => new Float64Array(n)), acc = [0, 0, 0], pos = [0, 0, 0];
+    return { name: `moving RMS ${Math.round(p.rmsWin * 1000)} ms`, run(x, c) { const y = new Float64Array(x.length); for (let i = 0; i < x.length; i++) { const v = x[i] * x[i]; acc[c] += v - ring[c][pos[c]]; ring[c][pos[c]] = v; pos[c] = (pos[c] + 1) % n; y[i] = Math.sqrt(Math.max(acc[c] / n, 0)); } return y; } };
+  }
+  const lp = new Chain([rbj('lp', p.envFc, .7071)], 3);
+  if (p.env === 'tkeo') {
+    const prev = [[0, 0], [0, 0], [0, 0]];
+    return { name: `TKEO + low-pass ${p.envFc} Hz`, run(x, c) { const y = new Float64Array(x.length); for (let i = 0; i < x.length; i++) { const [a, b] = prev[c]; y[i] = Math.abs(b * b - x[i] * a); prev[c] = [b, x[i]]; } lp.run(y, c); for (let i = 0; i < y.length; i++) y[i] = Math.sqrt(Math.max(y[i], 0)); return y; } };
+  }
+  return { name: `rectify + low-pass ${p.envFc} Hz`, run(x, c) { const y = Float64Array.from(x, Math.abs); lp.run(y, c); return y; } };
+}
+
+// ===================================================================== features
+const FEATS = { rms: 'RMS', mav: 'Mean abs value', wl: 'Waveform length', zc: 'Zero crossings', ssc: 'Slope sign changes', logvar: 'Log variance', mnf: 'Mean frequency', mdf: 'Median frequency' };
+function featVec(chs, end, w, names) {         // chs: filtered arrays, window ending at end (exclusive)
+  const out = [];
+  const per = chs.map(x => {
+    const s = x.subarray(end - w, end), o = {};
+    let sq = 0, ab = 0, wl = 0, zc = 0, ssc = 0, m = 0;
+    for (let i = 0; i < w; i++) { const v = s[i]; m += v; sq += v * v; ab += Math.abs(v); if (i) { const d = v - s[i - 1]; wl += Math.abs(d); if (v * s[i - 1] < 0 && Math.abs(d) > 2) zc++; if (i > 1) { const d0 = s[i - 1] - s[i - 2]; if (d * d0 < 0 && (Math.abs(d) > 2 || Math.abs(d0) > 2)) ssc++; } } }
+    m /= w; o.rms = Math.sqrt(sq / w); o.mav = ab / w; o.wl = wl / w; o.zc = zc / w; o.ssc = ssc / w; o.logvar = Math.log(Math.max(sq / w - m * m, 0) + 1e-6);
+    if (names.includes('mnf') || names.includes('mdf')) {
+      let n = 1; while (n < w) n <<= 1;
+      const re = new Float64Array(n), im = new Float64Array(n);
+      for (let i = 0; i < w; i++) re[i] = s[i] * (0.5 - 0.5 * Math.cos(2 * Math.PI * i / (w - 1)));
+      fft(re, im);
+      let tot = 0, fw = 0; const pw = new Float64Array(n / 2);
+      for (let k = 0; k < n / 2; k++) { pw[k] = re[k] * re[k] + im[k] * im[k]; tot += pw[k]; fw += pw[k] * k * FS / n; }
+      o.mnf = fw / (tot || 1); let cum = 0, k = 0; for (; k < n / 2; k++) { cum += pw[k]; if (cum >= tot / 2) break; } o.mdf = k * FS / n;
+    }
+    return o;
+  });
+  for (const f of names) for (let c = 0; c < chs.length; c++) out.push(per[c][f]);
+  return out;
+}
+
+// ===================================================================== LDA
+function inv(A) {
+  const n = A.length, M = A.map((r, i) => [...r, ...Array.from({ length: n }, (_, j) => +(i === j))]);
+  for (let c = 0; c < n; c++) {
+    let p = c; for (let r = c + 1; r < n; r++) if (Math.abs(M[r][c]) > Math.abs(M[p][c])) p = r;
+    [M[c], M[p]] = [M[p], M[c]]; const d = M[c][c] || 1e-12;
+    for (let j = 0; j < 2 * n; j++) M[c][j] /= d;
+    for (let r = 0; r < n; r++) if (r !== c) { const f = M[r][c]; if (f) for (let j = 0; j < 2 * n; j++) M[r][j] -= f * M[c][j]; }
+  }
+  return M.map(r => r.slice(n));
+}
+function ldaFit(X, y, shrink) {
+  const d = X[0].length, mu = Array(d).fill(0), sd = Array(d).fill(0);
+  X.forEach(r => r.forEach((v, j) => mu[j] += v / X.length));
+  X.forEach(r => r.forEach((v, j) => sd[j] += (v - mu[j]) ** 2 / X.length));
+  sd.forEach((v, j) => sd[j] = Math.sqrt(v) + 1e-9);
+  const Z = X.map(r => r.map((v, j) => (v - mu[j]) / sd[j]));
+  const cls = [...new Set(y)].sort(), cm = cls.map(c => { const rows = Z.filter((_, i) => y[i] === c); return Array.from({ length: d }, (_, j) => mean(rows.map(r => r[j]))); });
+  const S = Array.from({ length: d }, () => Array(d).fill(0));
+  Z.forEach((r, i) => { const m = cm[cls.indexOf(y[i])]; for (let a = 0; a < d; a++) for (let b = 0; b < d; b++) S[a][b] += (r[a] - m[a]) * (r[b] - m[b]) / Z.length; });
+  let tr = 0; for (let a = 0; a < d; a++) tr += S[a][a];
+  for (let a = 0; a < d; a++) for (let b = 0; b < d; b++) S[a][b] = (1 - shrink) * S[a][b] + (a === b ? shrink * tr / d : 0);
+  const Si = inv(S), W = cm.map(m => Si.map(row => row.reduce((s, v, j) => s + v * m[j], 0)));
+  const b = W.map((w, k) => -0.5 * w.reduce((s, v, j) => s + v * cm[k][j], 0));
+  return { mu, sd, cls, W, b };
+}
+function ldaPredict(M, x) {
+  const z = x.map((v, j) => (v - M.mu[j]) / M.sd[j]);
+  let best = 0, bv = -Infinity;
+  M.W.forEach((w, k) => { const s = w.reduce((a, v, j) => a + v * z[j], M.b[k]); if (s > bv) { bv = s; best = k; } });
+  return M.cls[best];
+}
+
+// ===================================================================== pedal mapper (prototype)
+function makeMapper(p, best, rest, full) {
+  const aUp = 1 - Math.exp(-p.hop / p.attack), aDn = 1 - Math.exp(-p.hop / p.release);
+  let val = [0, 0, 0], active = 0, cand = 0, count = 0;
+  return (pred, env) => {
+    if (pred === cand) count++; else { cand = pred; count = 1; }
+    if (count >= p.hold) active = cand;
+    const tgt = [0, 0, 0];
+    if (active > 0) { const g = active - 1, c = best[g]; tgt[g] = Math.min(1, Math.max(0, (env[c] - rest[c]) / ((full[c] - rest[c]) || 1))); }
+    val = val.map((v, g) => v + (tgt[g] > v ? aUp : aDn) * (tgt[g] - v));
+    return { active, val: [...val] };
+  };
+}
+
+// ===================================================================== offline session
+let S = null;          // current session + results
+let real = null;       // loaded CSV {x:[3 arrays]}
+let srcKey = '';
+function sourceKey() { return [P.seed, P.hum, P.noise, P.xtalk, P.react, P.dc, P.mains, !!real].join(); }
+function buildSource() {
+  if (real) return { x: real.x, truth: new Int8Array(real.x[0].length).fill(-1), cue: new Int8Array(real.x[0].length).fill(-1), labels: [], N: real.x[0].length, real: true };
+  const labels = protocol(P.seed), N = Math.round((labels.at(-1).end + 3) * FS), src = new Source(P, P.seed);
+  for (const l of labels) { src.intent(l.g, LV[l.lv], Math.round((l.start + P.react) * FS)); src.intent(-1, 0, Math.round((l.end + P.react * 0.5) * FS)); }
+  const x = [0, 1, 2].map(() => new Float64Array(N)), truth = new Int8Array(N), cue = new Int8Array(N).fill(-1);
+  for (let i = 0; i < N; i += 4000) { const n = Math.min(4000, N - i), o = src.gen(n); for (let c = 0; c < 3; c++) x[c].set(o.x[c], i); truth.set(o.truth, i); }
+  for (const l of labels) cue.fill(l.g, Math.round(l.start * FS), Math.round(l.end * FS));
+  return { x, truth, cue, labels, N, real: false };
+}
+function analyse() {
+  if (!S || srcKey !== sourceKey()) { const b = buildSource(); S = b; srcKey = sourceKey(); }
+  const N = S.N, pre = preChain(P), env = makeEnv(P);
+  S.filt = S.x.map((x, c) => { const y = Float64Array.from(x); pre.run(y, c); return y; });
+  S.env = S.filt.map((x, c) => env.run(x, c));
+  S.envName = env.name;
+  // rest mask: away from cues, after start-up
+  const rest = new Uint8Array(N).fill(1); rest.fill(0, 0, 2 * FS);
+  for (const l of S.labels) rest.fill(0, Math.max(0, Math.round((l.start - 0.25) * FS)), Math.min(N, Math.round((l.end + 1) * FS)));
+  S.rest = rest;
+  const restIdx = []; for (let i = 0; i < N; i += 20) if (rest[i]) restIdx.push(i);
+  S.restRms = S.filt.map(x => Math.sqrt(mean(restIdx.map(i => x[i] * x[i]))));
+  S.envMu = S.env.map(e => mean(restIdx.map(i => e[i])));
+  S.envSd = S.env.map(e => std(restIdx.map(i => e[i])));
+  // per gesture: mean envelope per channel during true activity
+  S.act = GN.map((_, g) => S.env.map(e => { let s = 0, n = 0; for (let i = 0; i < N; i += 10) if (S.truth[i] === g) { s += e[i]; n++; } return n ? s / n : 0; }));
+  S.best = S.act.map(r => r.indexOf(Math.max(...r)));
+  // envelope delay after true onset, ripple during holds
+  const delays = [], ripple = [];
+  for (const l of S.labels) {
+    const a = Math.round(l.start * FS), b = Math.min(N, Math.round((l.end + 1) * FS));
+    let on = -1; for (let i = a; i < b; i++) if (S.truth[i] === l.g) { on = i; break; }
+    if (on < 0) continue;
+    const c = S.best[l.g], thr = S.envMu[c] + 4 * S.envSd[c];
+    for (let i = on; i < Math.min(N, on + 1.5 * FS); i++) if (S.env[c][i] > thr) { delays.push((i - on) / FS * 1000); break; }
+    const seg = []; for (let i = on + 0.3 * FS; i < b; i += 4) if (S.truth[i] === l.g) seg.push(S.env[c][i]);
+    if (seg.length > 10) ripple.push(std(seg) / (mean(seg) || 1));
+  }
+  S.delay = median(delays); S.delayN = delays.length; S.ripple = mean(ripple);
+  S.restRipple = mean(S.envSd.map((s, c) => s / (S.envMu[c] || 1)));
+  // features
+  const w = Math.round(P.win * FS), h = Math.round(P.hop * FS), fe = [], te = [];
+  for (let e = w; e <= N; e += h) { fe.push(featVec(S.filt, e, w, P.feats)); te.push(e); }
+  S.F = fe; S.Ft = te; S.Fcols = P.feats.flatMap(f => [0, 1, 2].map(c => `${f} CH${c + 1}`));
+  S.plotF = te.map((e) => featVec(S.filt, e, w, [P.plotFeat]));
+  // classifier
+  S.model = null; S.pred = null; S.cv = null;
+  if (S.labels.length) {
+    const y = te.map(e => S.cue[e - 1] + 1), y0 = te.map(e => S.cue[Math.max(0, e - 1 - Math.round(0.2 * FS))] + 1);
+    const repOf = te.map(e => { const t = e / FS; const l = S.labels.find(l => t >= l.start && t <= l.end); return l ? l.rep : (t < N / FS / 2 ? 0 : 1); });
+    const keep = te.map((e, i) => e > 2 * FS && y[i] === y0[i] && (y[i] > 0 || rest[e - 1]));
+    const idx = keep.flatMap((k, i) => k ? [i] : []);
+    const conf = CLS.map(() => CLS.map(() => 0)); let ok = 0, tot = 0;
+    for (const r of [0, 1]) {
+      const tr = idx.filter(i => repOf[i] !== r), ts = idx.filter(i => repOf[i] === r);
+      if (!tr.length || !ts.length) continue;
+      const M = ldaFit(tr.map(i => fe[i]), tr.map(i => y[i]), P.shrink);
+      for (const i of ts) { const pr = ldaPredict(M, fe[i]); conf[y[i]][pr]++; ok += pr === y[i]; tot++; }
+    }
+    S.cv = { acc: ok / (tot || 1), bal: mean(conf.map((r, i) => r[i] / (r.reduce((a, b) => a + b, 0) || 1))), conf, n: tot };
+    S.model = ldaFit(idx.map(i => fe[i]), idx.map(i => y[i]), P.shrink);
+    S.pred = fe.map(f => ldaPredict(S.model, f));
+    S.ytrue = y;
+    // pedal
+    const actIdx = []; for (let i = 0; i < N; i += 20) if (S.truth[i] >= 0) actIdx.push(i);
+    S.restLv = S.env.map((_, c) => S.envMu[c] + 3 * S.envSd[c]);
+    S.fullLv = S.env.map(e => pct(actIdx.map(i => e[i]), 0.95));
+    const map = makeMapper(P, S.best, S.restLv, S.fullLv);
+    S.ped = te.map((e, i) => map(S.pred[i], S.env.map(x => x[e - 1])));
+  }
+  // crosstalk (measured)
+  S.xt = S.act.map(r => { const m = Math.max(...r) || 1; return r.map(v => v / m); });
+}
+
+// ===================================================================== live mode
+let L = null;
+function startLive() {
+  const span = 8, n = span * FS, src = new Source(P, (Math.random() * 1e9) | 0);
+  const pre = preChain(P), env = makeEnv(P), w = Math.round(P.win * FS), h = Math.round(P.hop * FS);
+  L = { src, pre, env, n, span, w, h, x: [0, 1, 2].map(() => new Float64Array(n)), filt: [0, 1, 2].map(() => new Float64Array(n)), e: [0, 1, 2].map(() => new Float64Array(n)),
+    truth: new Int8Array(n).fill(-1), since: 0, pred: [], ped: [], t0: performance.now(), done: 0, held: -1,
+    map: S && S.model ? makeMapper(P, S.best, S.restLv, S.fullLv) : null };
+  const warm = src.gen(3 * FS);                // settle the filters on the electrode offset before showing anything
+  for (let c = 0; c < 3; c++) { const f = Float64Array.from(warm.x[c]); pre.run(f, c); env.run(f, c); }
+}
+function shift(a, m, b) { a.copyWithin(0, m); a.set(b, a.length - m); }
+function stepLive() {
+  const due = Math.floor((performance.now() - L.t0) / 1000 * FS), m = Math.min(due - L.done, L.n / 2);
+  if (m < 1) return; L.done = due;
+  const o = L.src.gen(m);
+  for (let c = 0; c < 3; c++) { const f = Float64Array.from(o.x[c]); L.pre.run(f, c); const ev = L.env.run(f, c); shift(L.x[c], m, o.x[c]); shift(L.filt[c], m, f); shift(L.e[c], m, ev); }
+  shift(L.truth, m, o.truth);
+  L.since += m;
+  while (L.since >= L.h) {
+    L.since -= L.h;
+    const end = L.n - L.since;
+    if (S && S.model) {
+      const f = featVec(L.filt, end, L.w, P.feats), pr = ldaPredict(S.model, f);
+      L.pred.push(pr); const pd = L.map ? L.map(pr, L.e.map(x => x[end - 1])) : null; L.ped.push(pd);
+      const keep = Math.ceil(L.n / L.h); if (L.pred.length > keep) { L.pred.shift(); L.ped.shift(); }
+    }
+  }
+}
+
+// ===================================================================== drawing
+const cv = document.getElementById('cv'), cv2 = document.getElementById('cv2');
+const probe = document.createElement('i'); probe.style.display = 'none'; document.body.appendChild(probe);
+const css = n => { probe.style.color = `var(${n})`; return getComputedStyle(probe).color || '#888'; };   // resolves light-dark()
+function prep(c) { const r = devicePixelRatio || 1, w = c.clientWidth, h = c.clientHeight; if (c.width !== Math.round(w * r) || c.height !== Math.round(h * r)) { c.width = Math.round(w * r); c.height = Math.round(h * r); } const g = c.getContext('2d'); g.setTransform(r, 0, 0, r, 0, 0); g.clearRect(0, 0, w, h); return { g, w, h }; }
+function view() {
+  if (L) return { a: 0, b: L.n, sec0: 0 };
+  const N = S.N, sp = P.span ? Math.min(P.span * FS, N) : N, a = Math.round(Math.min(P.pos, 1) * (N - sp));
+  return { a, b: a + sp, sec0: a / FS };
+}
+function lanes(g, w, h, n, top = 18) { const lh = (h - top) / n; return Array.from({ length: n }, (_, i) => ({ y: top + i * lh, h: lh })); }
+function shade(g, w, lane, src, a, b, colors) {     // src Int8 labels
+  const step = Math.max(1, Math.floor((b - a) / w));
+  let prev = -1, x0 = 0;
+  for (let px = 0; px <= w; px++) {
+    const i = Math.min(b - 1, a + Math.floor(px * (b - a) / w)), v = px === w ? -1 : src[i];
+    if (v !== prev) { if (prev >= 0) { g.fillStyle = colors[prev + 1]; g.globalAlpha = .13; g.fillRect(x0, lane.y, px - x0, lane.h); g.globalAlpha = 1; } prev = v; x0 = px; }
+  }
+  return step;
+}
+function trace(g, w, lane, x, a, b, color, lo, hi, lw = 1) {
+  const pad = 4, H = lane.h - 2 * pad, Y = v => lane.y + pad + H - (v - lo) / ((hi - lo) || 1) * H;
+  g.strokeStyle = color; g.lineWidth = lw; g.beginPath();
+  const per = (b - a) / w;
+  for (let px = 0; px < w; px++) {
+    const i0 = a + Math.floor(px * per), i1 = Math.max(i0 + 1, a + Math.floor((px + 1) * per));
+    let mn = Infinity, mx = -Infinity; for (let i = i0; i < i1 && i < b; i++) { const v = x[i]; if (v < mn) mn = v; if (v > mx) mx = v; }
+    if (mn === Infinity) continue;
+    if (px === 0) g.moveTo(px, Y(mn)); g.lineTo(px, Y(mn)); g.lineTo(px, Y(mx));
+  }
+  g.stroke();
+}
+function range(x, a, b, sym) {
+  let mn = Infinity, mx = -Infinity; const st = Math.max(1, Math.floor((b - a) / 4000));
+  for (let i = a; i < b; i += st) { const v = x[i]; if (v < mn) mn = v; if (v > mx) mx = v; }
+  if (sym) { const m = Math.max(Math.abs(mn), Math.abs(mx)) * 1.05 || 1; return [-m, m]; }
+  const pad = (mx - mn) * 0.08 || 1; return [mn - pad, mx + pad];
+}
+function label(g, txt, x, y, color) { g.fillStyle = color || css('--mute'); g.font = '12px Inter,sans-serif'; g.fillText(txt, x, y); }
+function axis(g, w, h, a, b) {
+  g.fillStyle = css('--mute'); g.font = '12px Inter,sans-serif';
+  const sec = (b - a) / FS, stepS = sec > 40 ? 10 : sec > 15 ? 5 : sec > 6 ? 2 : 1, s0 = (L ? -L.span : a / FS);
+  for (let s = Math.ceil(s0 / stepS) * stepS; s <= s0 + sec; s += stepS) { const x = (s - s0) / sec * w; g.fillRect(x, h - 4, 1, 4); g.fillText(`${s.toFixed(0)} s`, x + 3, h - 6); }
+}
+function colors() { return [css('--c0'), css('--c1'), css('--c2'), css('--c3')]; }
+
+function drawMain() {
+  const D = L || S, { g, w, h } = prep(cv), { a, b } = view(), C = colors(), ink = css('--ink'), mute = css('--mute');
+  const labs = L ? L.truth : S.cue;
+  const st = P.stage;
+  if (st === 'channels') return drawScatter(g, w, h, C);
+  const ls = lanes(g, w, h - 16, 3);
+  ls.forEach((ln, c) => {
+    shade(g, w, ln, labs, a, b, C);
+    g.fillStyle = css('--line'); g.fillRect(0, ln.y + ln.h - 1, w, 1);
+    if (st === 'raw') { const [lo, hi] = range(D.x[c], a, b); trace(g, w, ln, D.x[c], a, b, ink, lo, hi); label(g, `CH${c + 1} raw  ${(lo / 1000).toFixed(2)} to ${(hi / 1000).toFixed(2)} mV`, 4, ln.y + 13); }
+    else if (st === 'filter') { const [lo, hi] = range(D.filt[c], a, b, 1); trace(g, w, ln, D.filt[c], a, b, ink, lo, hi); label(g, `CH${c + 1} filtered  ±${hi.toFixed(0)} µV`, 4, ln.y + 13); }
+    else if (st === 'envelope' || st === 'pedal' || st === 'classifier' || st === 'features') {
+      const [lo, hi] = range(D.filt[c], a, b, 1);
+      if (st === 'envelope') { trace(g, w, ln, D.filt[c], a, b, mute, lo, hi, .6); const e = D.e || D.env; trace(g, w, ln, e[c], a, b, css('--cob2'), lo, hi, 2); label(g, `CH${c + 1} filtered and envelope (${(L ? L.env.name : S.envName)})`, 4, ln.y + 13); }
+      else if (st === 'features') drawFeatLane(g, w, ln, c, a, b, ink);
+      else { const e = D.e || D.env; const [l2, h2] = range(e[c], a, b); trace(g, w, ln, e[c], a, b, css('--cob2'), 0, h2, 1.5); label(g, `CH${c + 1} envelope  0 to ${h2.toFixed(0)} µV`, 4, ln.y + 13); }
+    }
+  });
+  axis(g, w, h, a, b);
+  if (!L) { const lg = document.getElementById('legend'); }
+}
+function drawFeatLane(g, w, ln, c, a, b, ink) {
+  if (L) { label(g, 'Feature traces are drawn from the session; switch off live mode', 4, ln.y + 13); return; }
+  const t = S.Ft, v = S.plotF.map(r => r[c]), i0 = t.findIndex(e => e >= a), i1 = t.findIndex(e => e > b);
+  const sl = v.slice(i0, i1 < 0 ? v.length : i1), ts = t.slice(i0, i1 < 0 ? t.length : i1);
+  if (!sl.length) return;
+  const lo = Math.min(...sl), hi = Math.max(...sl), pad = 4, H = ln.h - 2 * pad, Y = q => ln.y + pad + H - (q - lo) / ((hi - lo) || 1) * H;
+  g.strokeStyle = ink; g.lineWidth = 1.5; g.beginPath();
+  ts.forEach((e, k) => { const x = (e - a) / (b - a) * w; k ? g.lineTo(x, Y(sl[k])) : g.moveTo(x, Y(sl[k])); }); g.stroke();
+  label(g, `CH${c + 1} ${FEATS[P.plotFeat].toLowerCase()}  ${lo.toFixed(2)} to ${hi.toFixed(2)}`, 4, ln.y + 13);
+}
+function drawScatter(g, w, h, C) {
+  const D = L || S, e = D.e || D.env, truth = L ? L.truth : S.truth, n = e[0].length, pairs = [[0, 1], [0, 2], [1, 2]];
+  const pw = w / 3;
+  pairs.forEach(([i, j], k) => {
+    const x0 = k * pw + 30, y0 = 10, W = pw - 44, H = h - 44;
+    let mi = 1e9, ma = 0; for (let q = 0; q < n; q += 97) { mi = Math.min(mi, e[i][q], e[j][q]); ma = Math.max(ma, e[i][q], e[j][q]); }
+    mi = Math.max(mi, 0.1); const lx = v => Math.log10(Math.max(v, mi));
+    const lo = lx(mi), hi = lx(ma * 1.2);
+    g.strokeStyle = css('--line'); g.strokeRect(x0, y0, W, H);
+    for (let q = 2 * FS; q < n; q += 37) { const t = truth[q]; g.fillStyle = C[t + 1]; g.globalAlpha = t < 0 ? .25 : .5; g.fillRect(x0 + (lx(e[i][q]) - lo) / (hi - lo) * W, y0 + H - (lx(e[j][q]) - lo) / (hi - lo) * H, 2, 2); }
+    g.globalAlpha = 1;
+    label(g, `CH${i + 1} envelope (log) →`, x0, h - 18); g.save(); g.translate(x0 - 8, y0 + H); g.rotate(-Math.PI / 2); label(g, `CH${j + 1} →`, 0, 0); g.restore();
+  });
+}
+function drawSecond() {
+  const { g, w, h } = prep(cv2), C = colors(), st = P.stage, { a, b } = view(), ink = css('--ink'), mute = css('--mute');
+  if (st === 'raw' || st === 'filter') {           // spectrum of CH1 over the view
+    const D = L || S, x = D.x[0], f = D.filt[0];
+    const seg = 4096, specOf = arr => { const acc = new Float64Array(seg / 2); let k = 0; for (let s = a; s + seg <= b && k < 12; s += seg, k++) { const re = new Float64Array(seg), im = new Float64Array(seg); let m = 0; for (let i = 0; i < seg; i++) m += arr[s + i] / seg; for (let i = 0; i < seg; i++) re[i] = (arr[s + i] - m) * (0.5 - 0.5 * Math.cos(2 * Math.PI * i / (seg - 1))); fft(re, im); for (let i = 0; i < seg / 2; i++) acc[i] += re[i] * re[i] + im[i] * im[i]; } return acc.map(v => Math.sqrt(v / Math.max(k, 1)) + 1e-3); };
+    const sr = specOf(x), sf = specOf(f), fmax = 600, nb = Math.floor(fmax / (FS / seg));
+    const all = [...sr.slice(1, nb), ...sf.slice(1, nb)].map(Math.log10), lo = Math.min(...all), hi = Math.max(...all);
+    const X = k => k / nb * (w - 40) + 36, Y = v => 8 + (h - 30) * (1 - (Math.log10(v) - lo) / ((hi - lo) || 1));
+    [[sr, mute, 1], [sf, css('--cob2'), 1.4]].forEach(([s, col, lw]) => { g.strokeStyle = col; g.lineWidth = lw; g.beginPath(); for (let k = 1; k < nb; k++) k === 1 ? g.moveTo(X(k), Y(s[k])) : g.lineTo(X(k), Y(s[k])); g.stroke(); });
+    for (let fz = 0; fz <= fmax; fz += 100) { label(g, `${fz}`, X(fz / (FS / seg)) - 6, h - 6); }
+    label(g, 'CH1 spectrum (log): grey raw, blue filtered. Hz →', 40, 18);
+    return;
+  }
+  if (st === 'envelope' || st === 'features' || st === 'channels') {
+    // crosstalk matrix bars
+    const xt = S.xt; label(g, 'Measured crosstalk: mean envelope per channel during each gesture, scaled to the strongest', 4, 14);
+    const rowH = (h - 30) / 3;
+    GN.forEach((gn, gi) => {
+      const y = 24 + gi * rowH; label(g, gn, 4, y + rowH / 2 + 4, C[gi + 1]);
+      xt[gi].forEach((v, c) => { const x = 60 + c * (w - 70) / 3, bw = (w - 90) / 3; g.fillStyle = css('--zone'); g.fillRect(x, y + 4, bw, rowH - 10); g.fillStyle = C[gi + 1]; g.fillRect(x, y + 4, bw * v, rowH - 10); label(g, `CH${c + 1} ${v.toFixed(2)}`, x + 4, y + rowH / 2 + 4, ink); });
+    });
+    return;
+  }
+  if (st === 'classifier' || st === 'pedal') {
+    const preds = L ? L.pred : S.pred, peds = L ? L.ped : S.ped;
+    if (!preds) { label(g, 'Needs a labelled session (synthetic data).', 8, 20); return; }
+    const n = preds.length, idx = L ? preds.map((_, k) => L.n - (n - k) * L.h) : S.Ft;
+    if (st === 'classifier') {
+      const rowH = (h - 26) / 4; CLS.forEach((cn, k) => label(g, cn, 4, 14 + (3 - k) * rowH + rowH / 2, C[k]));
+      const truthAt = L ? (e => L.truth[Math.max(0, e - 1)] + 1) : (e => S.cue[e - 1] + 1);
+      for (let k = 0; k < n; k++) {
+        const e = idx[k]; if (e < a || e > b) continue; const x = 50 + (e - a) / (b - a) * (w - 54);
+        const t = truthAt(e), pr = preds[k];
+        g.fillStyle = C[t]; g.globalAlpha = .35; g.fillRect(x, 8 + (3 - t) * rowH + 2, 3, rowH - 4); g.globalAlpha = 1;
+        g.fillStyle = pr === t ? ink : css('--warn'); g.fillRect(x, 8 + (3 - pr) * rowH + rowH / 2 - 2, 3, 4);
+      }
+      label(g, `pale bars: ${L ? 'what the simulated wearer is doing' : 'cue'} · dark ticks: prediction (red = wrong)`, 50, h - 4);
+    } else {
+      const lo = 8, H = h - 30;
+      for (let gi = 0; gi < 3; gi++) {
+        g.strokeStyle = C[gi + 1]; g.lineWidth = 2; g.beginPath(); let started = false;
+        for (let k = 0; k < n; k++) { const e = idx[k]; if (e < a || e > b || !peds[k]) continue; const x = (e - a) / (b - a) * w, y = lo + H * (1 - peds[k].val[gi]); started ? g.lineTo(x, y) : g.moveTo(x, y); started = true; }
+        g.stroke();
+      }
+      label(g, 'Pedal parameter values 0–1 (blue: brow, orange: frown, green: jaw)', 4, h - 4);
+    }
+  }
+}
+
+// ===================================================================== stage panels
+const STAGES = [
+  { id: 'raw', name: 'Raw samples', st: 'built', sl: 'Works on the board' },
+  { id: 'filter', name: 'Filter', st: 'built', sl: 'Built' },
+  { id: 'envelope', name: 'Envelope', st: 'built', sl: 'Built' },
+  { id: 'channels', name: 'Channels', st: 'measured', sl: 'Measured only' },
+  { id: 'features', name: 'Features', st: 'built', sl: 'Built' },
+  { id: 'classifier', name: 'Classifier', st: 'built', sl: 'Offline only' },
+  { id: 'pedal', name: 'Pedal value', st: 'proto', sl: 'Prototype' },
+  { id: 'recon', name: 'Movement reconstruction', st: 'none', sl: 'Not started', planned: 1 },
+  { id: 'link', name: 'Link to pedal', st: 'none', sl: 'Not started', planned: 1 },
+];
+const rail = document.getElementById('rail');
+rail.innerHTML = STAGES.map((s, i) => `${i ? '<span class="arrow" aria-hidden="true">→</span>' : ''}<button data-s="${s.id}" class="${s.planned ? 'planned' : ''}" aria-pressed="false">${s.name}<span class="chip st-${s.st}"><b>●</b> ${s.sl}</span></button>`).join('');
+
+const slider = (id, lab, min, max, step, fmt) => `<div class="ctl"><label for="${id}">${lab}<span id="${id}V">${fmt(P[id])}</span></label><input type="range" id="${id}" min="${min}" max="${max}" step="${step}" value="${P[id]}"></div>`;
+const select = (id, lab, opts) => `<div class="ctl"><label for="${id}">${lab}</label><select id="${id}">${opts.map(([v, t]) => `<option value="${v}"${String(P[id]) === String(v) ? ' selected' : ''}>${t}</option>`).join('')}</select></div>`;
+const metric = (v, t) => `<div class="metric"><b>${v}</b><small>${t}</small></div>`;
+const f1 = v => (+v).toFixed(1), f0 = v => (+v).toFixed(0), f2 = v => (+v).toFixed(2), ms = v => `${Math.round(v * 1000)} ms`;
+const FMT = { hum: v => `${f0(v)} µV`, noise: v => `${f1(v)} µVrms`, xtalk: v => `${f2(v)}×`, react: ms, hp: v => `${f0(v)} Hz`, lp: v => `${f0(v)} Hz`, envFc: v => `${f1(v)} Hz`, rmsWin: ms, win: ms, hop: ms, shrink: f2, hold: v => `${v} windows`, attack: ms, release: ms };
+
+function panel() {
+  const s = P.stage, side = document.getElementById('side'), R = S;
+  const leg = document.getElementById('legend'); const C = ['rest', 'brow', 'frown', 'jaw'];
+  leg.innerHTML = s === 'channels' ? C.map((n, i) => `<span><i style="background:var(--c${i})"></i>${n}</span>`).join('') : `<span>Shading: ${L ? 'what the simulated wearer is doing' : 'cue'}</span>` + C.slice(1).map((n, i) => `<span><i style="background:var(--c${i + 1})"></i>${n}</span>`).join('');
+  let h = '';
+  if (s === 'raw') h = `<h2>Raw samples</h2><p>The ADS1298 reads each electrode pair 4000 times a second at gain 6: ±400 mV range, 0.048 µV per step. Electrode offset and drift are far bigger than the muscle signal, which rides on top as fuzz.</p>
+    ${R.real ? '<p class="note">Recorded data: the source controls only apply to synthetic data.</p>' : ''}
+    ${slider('hum', 'Mains hum', 0, 200, 1, FMT.hum)}${slider('noise', 'Amplifier noise', 0, 10, 0.1, FMT.noise)}${slider('xtalk', 'Crosstalk', 0, 2, 0.05, FMT.xtalk)}${slider('react', 'Reaction time after cue', 0, 0.8, 0.05, FMT.react)}
+    ${select('dc', 'Electrode DC offset', [[1, 'On (up to ±30 mV)'], [0, 'Off']])}
+    <div class="metrics">${metric(`${R.x.map(x => (mean(x.subarray(0, 40000)) / 1000).toFixed(0)).join(' / ')}`, 'DC offset per channel, mV')}${metric((R.N / FS).toFixed(0) + ' s', `${R.labels.length} cued gestures`)}</div>
+    <p class="note">Bottom: the CH1 spectrum. Mains lines stand out above the muscle hump.</p>`;
+  else if (s === 'filter') h = `<h2>Band-pass and notches</h2><p>A 4th-order high-pass and low-pass keep the surface-EMG band. They remove offset, drift, head movement and blinks below, and noise above. Notches take out mains at each harmonic. All causal, so it can run live.</p>
+    ${slider('hp', 'High-pass', 0, 60, 1, FMT.hp)}${slider('lp', 'Low-pass', 100, 1000, 10, FMT.lp)}${select('notch', 'Mains notches', [[1, 'On'], [0, 'Off']])}${select('mains', 'Mains frequency', [[60, '60 Hz'], [50, '50 Hz']])}
+    <div class="metrics">${R.restRms.map((v, c) => metric(v.toFixed(2), `CH${c + 1} rest noise, µVrms`)).join('')}</div>
+    <p class="note">Try notches off, or high-pass at 0 Hz, and watch the rest noise and spectrum.</p>`;
+  else if (s === 'envelope') h = `<h2>Envelope: effort over time</h2><p>EMG is a zero-mean oscillation whose size tracks effort. Rectify and smooth it, and you get a slow signal a pedal knob can follow. More smoothing is steadier but later.</p>
+    ${select('env', 'Method', [['rect', 'Rectify + low-pass'], ['rms', 'Moving RMS'], ['tkeo', 'TKEO + low-pass']])}
+    ${P.env === 'rms' ? slider('rmsWin', 'RMS window', 0.02, 0.5, 0.01, FMT.rmsWin) : slider('envFc', 'Low-pass', 1, 20, 0.5, FMT.envFc)}
+    <div class="metrics">${metric(isNaN(R.delay) ? '–' : `${R.delay.toFixed(0)} ms`, `delay after the muscle starts (${R.delayN} of ${R.labels.length} found)`)}${metric(isNaN(R.ripple) ? '–' : R.ripple.toFixed(2), 'ripple while holding (std / mean)')}${metric(R.restRipple.toFixed(2), 'ripple at rest')}${metric(R.envMu.map(v => v.toFixed(1)).join(' / '), 'rest level per channel')}</div>
+    <p class="note">Delay is measured from when the simulated muscle actually starts, not the cue, so reaction time is excluded.</p>`;
+  else if (s === 'channels') h = `<h2>Channels and crosstalk</h2><p>Every electrode hears every nearby muscle. Each gesture still lights the channels in its own proportions, so the gestures form separate clouds. The classifier uses that pattern. Nothing unmixes the channels yet.</p>
+    ${slider('xtalk', 'Crosstalk in the synthetic source', 0, 2, 0.05, FMT.xtalk)}
+    <div class="scroll"><table><tr><th></th><th>CH1</th><th>CH2</th><th>CH3</th></tr>${GN.map((g, i) => `<tr><th style="color:var(--c${i + 1})">${g}</th>${R.xt[i].map(v => `<td>${v.toFixed(2)}</td>`).join('')}</tr>`).join('')}</table></div>
+    <p class="note">Status: measured only. ICA or NMF unmixing is a candidate next step, if the classifier can't cope with real crosstalk. Push crosstalk to 2× and see the clouds merge, and the classifier score fall.</p>`;
+  else if (s === 'features') h = `<h2>Features</h2><p>Every hop, the last window of each channel becomes a few numbers. The classifier sees one row per window: ${P.feats.length} features × 3 channels = ${P.feats.length * 3} numbers.</p>
+    ${slider('win', 'Window', 0.05, 0.5, 0.01, FMT.win)}${slider('hop', 'Hop', 0.02, 0.2, 0.01, FMT.hop)}
+    ${select('plotFeat', 'Feature drawn above', Object.entries(FEATS))}
+    <div class="ctl"><label>Features the classifier uses</label>${Object.entries(FEATS).map(([k, t]) => `<label style="justify-content:flex-start;font-weight:400"><input type="checkbox" class="fchk" value="${k}" ${P.feats.includes(k) ? 'checked' : ''}> ${t}</label>`).join('')}</div>
+    <div class="metrics">${metric(R.F.length, 'windows')}${metric(R.cv ? `${(R.cv.bal * 100).toFixed(0)}%` : '–', 'classifier balanced accuracy with these features')}</div>`;
+  else if (s === 'classifier') h = R.cv ? `<h2>Gesture classifier</h2><p>Linear discriminant analysis: each class (rest, brow, frown, jaw) is a cloud in feature space with a shared shape; each window goes to the most likely cloud. Scored on the repetition it wasn't trained on.</p>
+    ${slider('shrink', 'Shrinkage', 0, 0.9, 0.05, FMT.shrink)}
+    <div class="metrics">${metric(`${(R.cv.acc * 100).toFixed(0)}%`, 'accuracy, held-out repetition')}${metric(`${(R.cv.bal * 100).toFixed(0)}%`, 'balanced accuracy')}</div>
+    <div class="scroll"><table><tr><th>true ↓ / predicted →</th>${CLS.map(c => `<th>${c}</th>`).join('')}</tr>${R.cv.conf.map((r, i) => `<tr><th>${CLS[i]}</th>${r.map((v, j) => `<td style="${i === j ? 'font-weight:600' : v ? 'color:var(--warn)' : ''}">${v}</td>`).join('')}</tr>`).join('')}</table></div>
+    <p class="note">Status: offline only. It trains on a labelled session; live mode reuses that model. Errors cluster at gesture edges, where a window straddles rest and activity.</p>` : `<h2>Gesture classifier</h2><p>Needs gesture labels. Switch back to synthetic data.</p>`;
+  else if (s === 'pedal') h = R.ped ? `<h2>Pedal value <small class="chip st-proto">prototype</small></h2><p>The classifier picks which gesture is in control (it has to win several windows in a row). That gesture's parameter follows its envelope, scaled 0–1 between rest and full effort, with attack and release smoothing.</p>
+    <div class="pedal" id="knobs"></div>
+    ${slider('hold', 'Debounce', 1, 8, 1, FMT.hold)}${slider('attack', 'Attack', 0.01, 0.5, 0.01, FMT.attack)}${slider('release', 'Release', 0.05, 1.5, 0.05, FMT.release)}
+    <p class="note">The mapping (brow → filter sweep, frown → drive, jaw → a third control) is a placeholder; nothing is decided or tuned.</p>` : `<h2>Pedal value</h2><p>Needs gesture labels. Switch back to synthetic data.</p>`;
+  else if (s === 'recon') h = `<h2>Movement reconstruction <small class="chip">not started</small></h2><p>The idea: estimate continuously what each muscle is doing (brow height, jaw force) instead of picking one gesture at a time. Then several controls could move together and smoothly.</p><p>Likely routes: regression from features to a measured movement (needs a reference such as video or a force sensor during recording), or non-negative matrix factorisation of the channel envelopes into muscle activations.</p><p class="note">Nothing in the code does this yet.</p>`;
+  else if (s === 'link') h = `<h2>Link to the pedal <small class="chip">not started</small></h2><p>The bring-up firmware has no wireless. The plan in the project is BLE from the headband to the pedal unit, carrying a few 0–1 values at around 50–100 Hz. The pedal maps them to effect parameters.</p><p class="note">Nothing in the code does this yet.</p>`;
+  side.innerHTML = h;
+  rail.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.s === s)));
+  document.getElementById('srcTag').textContent = S.real ? 'RECORDED DATA' : 'SYNTHETIC DATA';
+  document.getElementById('srcTag').className = 'src' + (S.real ? ' real' : '');
+  const hasSecond = !['recon', 'link'].includes(s);
+  cv2.classList.toggle('hide', !hasSecond);
+}
+function knobs() {
+  const el = document.getElementById('knobs'); if (!el) return;
+  let v = [0, 0, 0], act = 0;
+  if (L && L.ped.length && L.ped.at(-1)) { v = L.ped.at(-1).val; act = L.ped.at(-1).active; }
+  else if (S.ped) { const { a, b } = view(), mid = P.playing ? b - 1 : (a + b) / 2; let k = S.Ft.findIndex(e => e >= mid); if (k < 0) k = S.Ft.length - 1; v = S.ped[k].val; act = S.ped[k].active; }
+  const names = ['Filter sweep (brow)', 'Drive (frown)', 'Third control (jaw)'];
+  el.innerHTML = v.map((x, i) => { const ang = -135 + 270 * x, r = 34, cx = 50, cy = 50, rad = (ang - 90) * Math.PI / 180;
+    return `<div class="knob"><svg viewBox="0 0 100 100" role="img" aria-label="${names[i]} ${Math.round(x * 100)} percent"><circle cx="50" cy="50" r="40" fill="var(--bg)" stroke="var(--line)" stroke-width="3"/><path d="${arc(cx, cy, r + 4, -135, ang)}" stroke="var(--c${i + 1})" stroke-width="6" fill="none" stroke-linecap="round"/><line x1="50" y1="50" x2="${50 + r * Math.cos(rad)}" y2="${50 + r * Math.sin(rad)}" stroke="var(--ink)" stroke-width="4" stroke-linecap="round"/></svg><div${act === i + 1 ? ' style="font-weight:600"' : ''}>${names[i]}<br>${Math.round(x * 100)}%</div></div>`; }).join('');
+}
+function arc(cx, cy, r, a0, a1) { if (a1 - a0 < 0.5) return ''; const p = a => [cx + r * Math.cos((a - 90) * Math.PI / 180), cy + r * Math.sin((a - 90) * Math.PI / 180)], [x0, y0] = p(a0), [x1, y1] = p(a1); return `M${x0} ${y0} A${r} ${r} 0 ${a1 - a0 > 180 ? 1 : 0} 1 ${x1} ${y1}`; }
+
+// ===================================================================== wiring
+let timer = null;
+function recompute(rebuildPanel = true) { analyse(); if (rebuildPanel) panel(); drawAll(); save(); }
+function drawAll() { if (!S) return; drawMain(); if (P.stage !== 'recon' && P.stage !== 'link') drawSecond(); knobs(); }
+function schedule() { clearTimeout(timer); timer = setTimeout(() => { recompute(false); refreshPanelValues(); }, 140); }
+function refreshPanelValues() { const active = document.activeElement?.id; panel(); if (active && document.getElementById(active)) document.getElementById(active).focus(); }
+rail.addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; P.stage = b.dataset.s; panel(); drawAll(); save(); });
+document.getElementById('side').addEventListener('input', e => {
+  const t = e.target;
+  if (t.classList.contains('fchk')) { P.feats = [...document.querySelectorAll('.fchk:checked')].map(c => c.value); if (!P.feats.length) { P.feats = ['rms']; } schedule(); return; }
+  if (!(t.id in P)) return;
+  P[t.id] = t.type === 'range' || t.id === 'dc' || t.id === 'notch' || t.id === 'mains' ? +t.value : t.value;
+  const v = document.getElementById(t.id + 'V'); if (v && FMT[t.id]) v.textContent = FMT[t.id](P[t.id]);
+  if (t.id === 'env') { recompute(); return; }
+  if (L && ['hum', 'noise', 'xtalk', 'react', 'dc', 'mains', 'hp', 'lp', 'notch', 'env', 'envFc', 'rmsWin', 'win', 'hop'].includes(t.id)) startLive();
+  schedule();
+});
+const scrub = document.getElementById('scrub'), span = document.getElementById('span'), play = document.getElementById('play'), liveB = document.getElementById('live');
+scrub.addEventListener('input', () => { P.pos = scrub.value / 1000; drawAll(); });
+span.addEventListener('change', () => { P.span = +span.value; drawAll(); save(); });
+let raf = 0, last = 0;
+function loop(t) {
+  if (L) { stepLive(); drawAll(); raf = requestAnimationFrame(loop); return; }
+  if (P.playing) { const dt = (t - (last || t)) / 1000; last = t; const sp = P.span ? Math.min(P.span * FS, S.N) : S.N; P.pos += dt * FS / Math.max(S.N - sp, 1); if (P.pos >= 1) { P.pos = 1; P.playing = false; play.textContent = 'Play'; play.classList.remove('on'); } scrub.value = P.pos * 1000; drawAll(); raf = requestAnimationFrame(loop); }
+}
+play.addEventListener('click', () => { if (L) return; P.playing = !P.playing; if (P.playing && P.pos >= 1) P.pos = 0; last = 0; play.textContent = P.playing ? 'Pause' : 'Play'; play.classList.toggle('on', P.playing); cancelAnimationFrame(raf); if (P.playing) raf = requestAnimationFrame(loop); });
+liveB.addEventListener('click', () => {
+  if (L) { L = null; liveB.classList.remove('on'); liveB.textContent = 'Live mode'; document.getElementById('livebox').classList.add('hide'); cancelAnimationFrame(raf); panel(); drawAll(); return; }
+  if (S.real) return;
+  P.playing = false; play.textContent = 'Play'; play.classList.remove('on');
+  startLive(); liveB.classList.add('on'); liveB.textContent = 'Stop live'; document.getElementById('livebox').classList.remove('hide'); panel(); cancelAnimationFrame(raf); raf = requestAnimationFrame(loop);
+});
+const lvl = document.getElementById('lvl');
+function press(g) { if (!L || L.held === g) return; L.held = g; L.src.intent(g, LV[lvl.value]); document.querySelectorAll('.keys button').forEach(b => b.classList.toggle('down', +b.dataset.g === g)); }
+function release(g) { if (!L || L.held !== g) return; L.held = -1; L.src.intent(-1, 0); document.querySelectorAll('.keys button').forEach(b => b.classList.remove('down')); }
+document.querySelectorAll('.keys button').forEach(b => { const g = +b.dataset.g; b.addEventListener('pointerdown', e => { e.preventDefault(); b.setPointerCapture?.(e.pointerId); press(g); }); b.addEventListener('pointerup', () => release(g)); b.addEventListener('pointercancel', () => release(g)); });
+addEventListener('keydown', e => { if (!L || e.repeat || e.target.matches?.('input,select,textarea')) return; const k = '123'.indexOf(e.key); if (k >= 0) press(k); const q = 'qwe'.indexOf(e.key); if (q >= 0) lvl.value = ['light', 'medium', 'strong'][q]; });
+addEventListener('keyup', e => { if (!L) return; const k = '123'.indexOf(e.key); if (k >= 0) release(k); });
+
+// CSV loading
+const fileMsg = document.getElementById('fileMsg'), back = document.getElementById('back');
+document.getElementById('file').addEventListener('change', async e => {
+  const f = e.target.files[0]; if (!f) return;
+  try {
+    const text = await f.text(), lines = text.trim().split(/\r?\n/), head = lines[0].split(',');
+    const cols = head.map((h, i) => [h.trim(), i]).filter(([h]) => /^ch\d/i.test(h)).slice(0, 3);
+    if (cols.length < 1) throw new Error('no ch1_uV column');
+    const x = [0, 1, 2].map(() => new Float64Array(lines.length - 1));
+    for (let r = 1; r < lines.length; r++) { const p = lines[r].split(','); cols.forEach(([, i], c) => x[c][r - 1] = +p[i] || 0); }
+    if (L) liveB.click();
+    real = { x }; S = null; recompute();
+    fileMsg.textContent = `Loaded ${(x[0].length / FS).toFixed(1)} s, ${cols.length} channel(s).`; back.disabled = false;
+  } catch (err) { fileMsg.textContent = 'Could not read that file: ' + err.message; }
+});
+back.addEventListener('click', () => { real = null; S = null; back.disabled = true; fileMsg.textContent = ''; recompute(); });
+
+// keep settings across reloads (claude.hot) and redraw on resize/theme
+function save() { const { playing, ...rest } = P; window.claude?.hot?.snapshot?.(() => rest); }
+const ro = new ResizeObserver(() => drawAll()); ro.observe(cv); ro.observe(cv2);
+new MutationObserver(() => drawAll()).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', () => drawAll());
+const boot = d => { if (d && typeof d === 'object') for (const k in d) if (k in P) P[k] = d[k]; span.value = String(P.span); scrub.value = P.pos * 1000; recompute(); };
+window.claude?.hot?.ready ? window.claude.hot.ready(boot) : boot(window.claude?.hot?.data ?? {});
+}
+</script>
+</body>
+</html>
