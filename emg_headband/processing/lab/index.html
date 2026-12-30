@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>EMG pipeline lab</title>
-<meta name="claude:search" content="An interactive lab for a three-channel facial EMG processing chain: raw samples, band-pass and notch filtering, envelopes, features, an LDA gesture classifier and a pedal value. Each stage has its own scope view, controls and live metrics, on synthetic data or a recorded CSV, with a live mode driven by keys. Looks like an engineering datasheet with a cobalt title strip and oscilloscope traces.">
+<meta name="claude:search" content="An interactive lab for a three-channel facial EMG processing chain: raw samples, band-pass and notch filtering, envelopes, features, an LDA gesture classifier with a rotatable 3-D view of its latent space, a pedal value, and a decoder bench that compares LDA, unmixing, a Kalman filter and regression trained on simulated video labels for overlapping movements. Each stage has its own scope view, controls and live metrics, on synthetic data or a recorded CSV, with a live mode driven by keys. Looks like an engineering datasheet with a cobalt title strip and oscilloscope traces.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
@@ -12,7 +12,8 @@
 --bg:light-dark(#ffffff,#0a0d18);--ink:light-dark(#0b0b10,#e8ebf5);--mute:light-dark(#555b6e,#9aa3bd);
 --zone:light-dark(#eef2ff,#121833);--line:light-dark(#d5dcf5,#252d52);--cobalt:#1240e0;--cob2:light-dark(#1240e0,#6f8dff);
 --c0:light-dark(#9aa1b5,#5c6584);--c1:light-dark(#1f6fd6,#5aa2ff);--c2:light-dark(#e07a10,#ffa04a);--c3:light-dark(#109a5a,#38d48a);
---warn:light-dark(#b4231a,#ff7466)}
+--warn:light-dark(#b4231a,#ff7466);--c4:light-dark(#7a3fd1,#b48cff);
+--m1:light-dark(#7a3fd1,#b48cff);--m2:light-dark(#e07a10,#ffa04a);--m3:light-dark(#1240e0,#7f9bff);--m4:light-dark(#0f8a50,#38d48a)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 html,body{margin:0}
@@ -72,6 +73,18 @@ th{font-weight:600;text-align:center}
 .below h3{font-size:18px;margin-bottom:4px}
 .below p{margin:4px 0;font-size:14px;color:var(--mute)}
 code{font-size:13px;overflow-wrap:anywhere}
+.cmp{padding:22px max(16px,3vw) 34px;border-top:1px solid var(--line)}
+.cmp h2{font-size:clamp(24px,3vw,34px);margin-bottom:6px}
+.cmp h3{font-size:18px;margin:18px 0 4px}
+.cmp>p,.cmp li{max-width:78ch}
+.cmp table{width:100%;font-size:14px;margin-top:10px}
+.cmp td,.cmp th{text-align:left;vertical-align:top;padding:7px 9px}
+.cmp th{background:var(--zone)}
+.cmp .name{font-weight:600}
+.cmp .yes{color:var(--c3);font-weight:600}.cmp .no{color:var(--warn);font-weight:600}.cmp .part{color:var(--c2);font-weight:600}
+.cmp ol{font-size:13px;color:var(--mute);padding-left:20px}
+.mt{width:100%}.mt td:first-child{text-align:left}
+.sw{display:inline-block;width:14px;height:3px;vertical-align:middle;margin-right:6px}
 .hide{display:none!important}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
@@ -126,6 +139,45 @@ code{font-size:13px;overflow-wrap:anywhere}
     <h3>Same code as the Python bench</h3>
     <p>Filters, envelopes, features, shrinkage LDA and the pedal mapper are written to match <code>emg_headband/processing/emgproc</code>, and everything is causal. The Python side remains the reference; this page is for seeing and tuning.</p>
   </div>
+</section>
+
+<section class="cmp" id="compare">
+  <h2>Which decoder for brow up, brow down and jaw clench at once</h2>
+  <p>LDA can't report two movements at once, so on its own it can't meet the goal. Unmixing is the simplest method that can, and it needs the least calibration. Regression can learn more, but it needs minutes of labelled data. Video can supply those labels for the brows, but not for a jaw clench. Bench figures below come from the synthetic data in the Decoder bench stage, which favours the linear methods. Treat them as a sketch, not a result.</p>
+  <div class="scroll"><table>
+    <tr><th>Method</th><th>Two at once</th><th>Effort level</th><th>What it fits (3 channels)</th><th>Calibration data</th><th>Main error sources</th><th>Bench, session 2</th></tr>
+    <tr><td class="name">LDA + envelope (today)</td><td class="no">No</td><td class="part">From the envelope</td><td>4 class means and a shared 24×24 covariance, about 400 numbers (shrinkage keeps it stable)</td><td>A few repetitions per class. Hamedi et al. trained 10 facial gestures on 3 channels with 5 × 2 s holds each <sup>1</sup></td><td>Overlaps forced into one class. Unknown movements (chewing, singing) look like a gesture. Band shift: a 10 mm shift cut accuracy from over 90% to 65–85% in one forearm study <sup>2</sup></td><td>R² 0.61, 51% of overlaps</td></tr>
+    <tr><td class="name">LDA with combination classes</td><td class="part">As classes</td><td class="part">From the envelope</td><td>8 classes (every on/off combination of 3 movements)</td><td>Every combination has to be recorded: about 8 times the data (estimate)</td><td>The same as LDA, plus brow up and brow down together is an awkward pose to hold</td><td>Not built</td></tr>
+    <tr><td class="name">Unmixing (calibration matrix or NMF)</td><td class="yes">Yes</td><td class="yes">Yes</td><td>A 3×3 matrix plus rest levels: 12 numbers</td><td>One hold of each movement at a known effort, roughly 10–30 s in total (estimate). Jiang et al. did this from single-movement calibration with NMF <sup>3</sup></td><td>3 channels for 3 muscles leaves no spare: any 4th source (blinks, chewing, speech) is assigned to one of the three. Band shift changes the matrix. EMG amplitudes don't add exactly</td><td>R² 0.92, 82% of overlaps; 0.81 with 80% shift</td></tr>
+    <tr><td class="name">Unmixing + Kalman (LDS)</td><td class="yes">Yes</td><td class="yes">Yes</td><td>The same 12, plus how fast muscles change (Q) and sensor noise (R)</td><td>The same, plus rest and hold noise, which come from the same recording</td><td>Assumes noise of fixed size, but EMG noise grows with effort. A nonlinear Bayesian amplitude filter beat linear filtering in online control <sup>4</sup>. Q trades lag against steadiness</td><td>No gain over the 5 Hz envelope (0.89). With a 20 Hz envelope, 0.87 → 0.91</td></tr>
+    <tr><td class="name">Ridge regression from features</td><td class="yes">Yes</td><td class="yes">In label units</td><td>3 outputs × 25 weights: 75 numbers</td><td>Minutes. Hahne et al.: a mixture of linear models did reasonably well from about 2000 windows (under 7 min), but with 12 or more channels <sup>5</sup></td><td>Only as good as its labels. Labels mirrored from the other limb dropped r² from about 0.8–0.9 to 0.6–0.7 <sup>5</sup>. Band shift, as above</td><td>True labels: R² 0.91. Video labels: 0.62</td></tr>
+    <tr><td class="name">Small neural network</td><td class="yes">Yes</td><td class="yes">Yes</td><td>Hundreds to thousands of weights</td><td>An MLP needed about 5000 windows (over 15 min) to avoid a large drop <sup>5</sup></td><td>Overfits small data sets. With log-variance features, regularised linear models were almost as good <sup>5</sup></td><td>Not built</td></tr>
+  </table></div>
+  <p class="note">All of these run easily on the ESP32-S3: the largest step per window is a 3×3 or 3×25 multiply, or an LDA score. Calibration figures marked as estimates are ours, not published.</p>
+
+  <h3>Regression trained on video of the face</h3>
+  <ul>
+    <li><b>Brows: workable.</b> Face trackers output brow values directly: MediaPipe's Face Landmarker gives 52 blendshape scores, including browInnerUp and browDownLeft/Right <sup>6</sup>, and OpenFace estimates brow action units 1, 2 and 4 <sup>7</sup>. The band covers the forehead, not the brows, so the brow points should stay visible, but forehead wrinkles (a strong cue for brow up) are hidden. In the bench, cutting brow visibility to 40% drops regression R² from 0.62 to 0.39.</li>
+    <li><b>Jaw clench: not on video.</b> A clench is isometric: the temples bulge a little and nothing else moves. MediaPipe has jawOpen but no clench value <sup>6</sup>, and OpenFace's list has no AU31, "jaw clencher" <sup>7</sup>. Labels for the jaw should come from cues (clench light, medium, strong on a prompt) or a bite-force sensor.</li>
+    <li><b>Timing.</b> In a wearable EMG study that also used OpenFace, EMG led the video labels by 374 ms on average (median 450 ms, SD 366 ms), and they aligned the two by cross-correlation <sup>8</sup>. Video at 30 fps adds up to 33 ms of jitter. A shared sync event at the start (a sharp tap on the band that shows on both, or an LED the camera sees) is safer than relying on correlation alone.</li>
+    <li><b>Label quality.</b> In that study, OpenFace agreed with human coders only moderately (kappa 0.42–0.43), mostly by missing movements (recall about 0.35) <sup>8</sup>. Regression copies those misses.</li>
+    <li><b>Worth it because</b> labels are free and cover natural, overlapping expressions without a cue protocol. Recording phone video alongside the first real sessions costs nothing and lets all four methods be compared on real data.</li>
+  </ul>
+
+  <h3>Recommendation</h3>
+  <p>Use unmixing as the continuous decoder for the three controls, with the Kalman step as an option to test on real data. Keep LDA for on/off actions, with a "none of these" threshold. For the first real recordings, use a cued protocol that includes overlaps and slow ramps, and record phone video at the same time. Then train regression with video labels for the brows and cue labels for the jaw.</p>
+
+  <h3>Sources</h3>
+  <ol>
+    <li><a href="https://pmc.ncbi.nlm.nih.gov/articles/PMC3724582/">Hamedi et al., EMG-based facial gesture recognition through versatile elliptic basis function neural network, BioMedical Engineering OnLine, 2013</a></li>
+    <li><a href="https://pmc.ncbi.nlm.nih.gov/articles/PMC4668610/">Pan et al., Improving robustness against electrode shift of high density EMG for myoelectric control through common spatial patterns, J NeuroEng Rehabil, 2015</a></li>
+    <li>Jiang, Englehart and Parker, Extracting simultaneous and proportional neural control information for multiple-DOF prostheses from the surface electromyographic signal, IEEE Trans Biomed Eng, 2009 (cited from memory, not checked here)</li>
+    <li><a href="https://uwspace.uwaterloo.ca/handle/10012/11968">Hofmann, Jiang, Vujaklija and Farina, Bayesian filtering of surface EMG for accurate simultaneous and proportional prosthetic control, 2016</a></li>
+    <li><a href="https://core.ac.uk/download/144150719.pdf">Hahne et al., Linear and nonlinear regression techniques for simultaneous and proportional myoelectric control, IEEE TNSRE, 2014</a></li>
+    <li><a href="https://developers.google.com/edge/mediapipe/solutions/vision/face_landmarker">MediaPipe Face Landmarker guide</a></li>
+    <li><a href="https://aicure.github.io/open_dbm/docs/action-units">OpenDBM action units (values from OpenFace)</a></li>
+    <li><a href="https://arxiv.org/pdf/2008.08791">Perusquía-Hernández et al., Facial movement synergies and action unit detection from distal wearable electromyography and computer vision, arXiv 2008.08791</a></li>
+  </ol>
 </section>
 
 <script>
@@ -196,9 +248,9 @@ const pct = (a, q) => { const s = [...a].sort((x, y) => x - y); return s.length 
 
 // ===================================================================== synthetic source
 class Source {
-  constructor(p, seed) {
+  constructor(p, seed, mix) {
     this.r = prng(seed); this.p = p; this.t = 0;
-    this.mix = MIX0.map((row, g) => row.map((v, c) => c === g ? v : v * p.xtalk));
+    this.mix = (mix || MIX0).map((row, g) => row.map((v, c) => c === g ? v : v * p.xtalk));
     this.src = new Chain([rbj('hp', 50, .7071), rbj('hp', 50, .7071), rbj('lp', 150, .7071), rbj('lp', 150, .7071)], 3);
     const probe = new Float64Array(60000); for (let i = 0; i < probe.length; i++) probe[i] = this.r.n();
     const tmp = new Chain(this.src.s, 1); tmp.run(probe, 0); this.scale = 1 / std(probe.subarray(8000));
@@ -207,16 +259,17 @@ class Source {
     this.drift = [0, 0, 0]; this.drift2 = [0, 0, 0]; this.da = 1 - Math.exp(-2 * Math.PI * 0.3 / FS);
     this.gain = [0, 0, 0]; this.target = [0, 0, 0]; this.q = []; this.ga = 1 / (0.04 * FS);
   }
-  intent(g, uv, at) { const tgt = [0, 0, 0]; if (g >= 0) tgt[g] = uv * (0.85 + 0.3 * this.r.u()); this.q.push({ at: at ?? this.t + Math.round(this.p.react * FS), tgt }); this.q.sort((a, b) => a.at - b.at); }
+  intent(g, uv, at) { const tgt = [0, 0, 0]; for (const k of [].concat(g)) if (k >= 0) tgt[k] = uv * (0.85 + 0.3 * this.r.u()); this.push(tgt, at ?? this.t + Math.round(this.p.react * FS)); }
+  push(tgt, at) { this.q.push({ at, tgt }); this.q.sort((a, b) => a.at - b.at); }
   gen(n) {
-    const p = this.p, out = [0, 1, 2].map(() => new Float64Array(n)), truth = new Int8Array(n).fill(-1);
+    const p = this.p, out = [0, 1, 2].map(() => new Float64Array(n)), truth = new Int8Array(n).fill(-1), act = [0, 1, 2].map(() => new Float32Array(n));
     const s = [0, 1, 2].map(() => new Float64Array(n));
     for (let g = 0; g < 3; g++) { for (let i = 0; i < n; i++) s[g][i] = this.r.n(); this.src.run(s[g], g); }
     for (let i = 0; i < n; i++) {
       const tt = (this.t + i) / FS;
       while (this.q.length && this.q[0].at <= this.t + i) this.target = this.q.shift().tgt;
       let top = -1, topv = 2;
-      for (let g = 0; g < 3; g++) { this.gain[g] += this.ga * (this.target[g] - this.gain[g]); if (this.gain[g] > topv) { topv = this.gain[g]; top = g; } }
+      for (let g = 0; g < 3; g++) { this.gain[g] += this.ga * (this.target[g] - this.gain[g]); act[g][i] = this.gain[g]; if (this.gain[g] > topv) { topv = this.gain[g]; top = g; } }
       truth[i] = top;
       for (let c = 0; c < 3; c++) {
         let v = p.noise * this.r.n() + this.dcv[c];
@@ -229,7 +282,7 @@ class Source {
       }
     }
     this.t += n;
-    return { x: out, truth };
+    return { x: out, truth, act };
   }
 }
 function protocol(seed) {                     // 3 gestures x 3 levels x 2 reps, shuffled
@@ -301,7 +354,8 @@ function ldaFit(X, y, shrink) {
   for (let a = 0; a < d; a++) for (let b = 0; b < d; b++) S[a][b] = (1 - shrink) * S[a][b] + (a === b ? shrink * tr / d : 0);
   const Si = inv(S), W = cm.map(m => Si.map(row => row.reduce((s, v, j) => s + v * m[j], 0)));
   const b = W.map((w, k) => -0.5 * w.reduce((s, v, j) => s + v * cm[k][j], 0));
-  return { mu, sd, cls, W, b };
+  const n = cls.map(c => y.filter(v => v === c).length);
+  return { mu, sd, cls, W, b, S, cm, n };
 }
 function ldaPredict(M, x) {
   const z = x.map((v, j) => (v - M.mu[j]) / M.sd[j]);
@@ -333,10 +387,10 @@ function buildSource() {
   if (real) return { x: real.x, truth: new Int8Array(real.x[0].length).fill(-1), cue: new Int8Array(real.x[0].length).fill(-1), labels: [], N: real.x[0].length, real: true };
   const labels = protocol(P.seed), N = Math.round((labels.at(-1).end + 3) * FS), src = new Source(P, P.seed);
   for (const l of labels) { src.intent(l.g, LV[l.lv], Math.round((l.start + P.react) * FS)); src.intent(-1, 0, Math.round((l.end + P.react * 0.5) * FS)); }
-  const x = [0, 1, 2].map(() => new Float64Array(N)), truth = new Int8Array(N), cue = new Int8Array(N).fill(-1);
-  for (let i = 0; i < N; i += 4000) { const n = Math.min(4000, N - i), o = src.gen(n); for (let c = 0; c < 3; c++) x[c].set(o.x[c], i); truth.set(o.truth, i); }
+  const x = [0, 1, 2].map(() => new Float64Array(N)), act = [0, 1, 2].map(() => new Float32Array(N)), truth = new Int8Array(N), cue = new Int8Array(N).fill(-1);
+  for (let i = 0; i < N; i += 4000) { const n = Math.min(4000, N - i), o = src.gen(n); for (let c = 0; c < 3; c++) { x[c].set(o.x[c], i); act[c].set(o.act[c], i); } truth.set(o.truth, i); }
   for (const l of labels) cue.fill(l.g, Math.round(l.start * FS), Math.round(l.end * FS));
-  return { x, truth, cue, labels, N, real: false };
+  return { x, tact: act, truth, cue, labels, N, real: false };
 }
 function analyse() {
   if (!S || srcKey !== sourceKey()) { const b = buildSource(); S = b; srcKey = sourceKey(); }
@@ -388,7 +442,8 @@ function analyse() {
       for (const i of ts) { const pr = ldaPredict(M, fe[i]); conf[y[i]][pr]++; ok += pr === y[i]; tot++; }
     }
     S.cv = { acc: ok / (tot || 1), bal: mean(conf.map((r, i) => r[i] / (r.reduce((a, b) => a + b, 0) || 1))), conf, n: tot };
-    S.model = ldaFit(idx.map(i => fe[i]), idx.map(i => y[i]), P.shrink);
+    S.model = ldaFit(idx.map(i => fe[i]), idx.map(i => y[i]), P.shrink); S.idx = idx;
+    S.axes = ldaAxes(S.model); S.Z3 = fe.map(f => ldaProject(S.model, S.axes, f));
     S.pred = fe.map(f => ldaPredict(S.model, f));
     S.ytrue = y;
     // pedal
@@ -400,6 +455,224 @@ function analyse() {
   }
   // crosstalk (measured)
   S.xt = S.act.map(r => { const m = Math.max(...r) || 1; return r.map(v => v / m); });
+  S.T = null; if (needTest()) analyseTest();
+}
+
+// ===================================================================== decoder bench (sketch, synthetic only)
+Object.assign(P, { clsView: 'traces', yaw: 0.7, pitch: 0.35, combos: 1, shift: 0.3, trainK: 18, kq: 0.15, kR: 'adaptive', ridge: 1, lab: 'video', vLag: 0.15, vNoise: 0.1, vBrow: 0.9, vJaw: 0.15, vAlign: 1, recBot: 'scores' });
+const GN2 = ['Brow up (frontalis)', 'Brow down (corrugator)', 'Jaw clench (temporalis)'];
+const METH = [
+  { id: 'lda', name: 'LDA + envelope', col: '--m1' },
+  { id: 'unmix', name: 'Unmixing', col: '--m2' },
+  { id: 'kal', name: 'Unmixing + Kalman', col: '--m3' },
+  { id: 'reg', name: 'Ridge regression', col: '--m4' },
+];
+function needTest() { return S && !S.real && S.labels.length && (P.stage === 'recon' || (P.stage === 'classifier' && P.clsView === 'latent')); }
+
+// LDA latent axes: generalised eigenvectors of between-class vs (shrunk) within-class scatter
+function jacobi(A) {
+  const n = A.length, a = A.map(r => [...r]), V = a.map((_, i) => a.map((_, j) => +(i === j)));
+  for (let sw = 0; sw < 80; sw++) {
+    let off = 0; for (let p = 0; p < n; p++) for (let q = p + 1; q < n; q++) off += a[p][q] ** 2;
+    if (off < 1e-18) break;
+    for (let p = 0; p < n; p++) for (let q = p + 1; q < n; q++) {
+      if (Math.abs(a[p][q]) < 1e-20) continue;
+      const th = (a[q][q] - a[p][p]) / (2 * a[p][q]), t = (th >= 0 ? 1 : -1) / (Math.abs(th) + Math.sqrt(th * th + 1)), c = 1 / Math.sqrt(t * t + 1), s = t * c;
+      for (let k = 0; k < n; k++) { const x = a[k][p], y = a[k][q]; a[k][p] = c * x - s * y; a[k][q] = s * x + c * y; }
+      for (let k = 0; k < n; k++) { const x = a[p][k], y = a[q][k]; a[p][k] = c * x - s * y; a[q][k] = s * x + c * y; }
+      for (let k = 0; k < n; k++) { const x = V[k][p], y = V[k][q]; V[k][p] = c * x - s * y; V[k][q] = s * x + c * y; }
+    }
+  }
+  return { val: a.map((r, i) => r[i]), vec: V };
+}
+function cholesky(A) { const n = A.length, L = A.map(() => Array(n).fill(0)); for (let i = 0; i < n; i++) for (let j = 0; j <= i; j++) { let s = A[i][j]; for (let k = 0; k < j; k++) s -= L[i][k] * L[j][k]; L[i][j] = i === j ? Math.sqrt(Math.max(s, 1e-12)) : s / L[j][j]; } return L; }
+const mm = (A, B) => A.map(r => B[0].map((_, j) => r.reduce((s, v, k) => s + v * B[k][j], 0)));
+const tr = A => A[0].map((_, j) => A.map(r => r[j]));
+function ldaAxes(M) {
+  const d = M.S.length, N = M.n.reduce((a, b) => a + b, 0), g = Array(d).fill(0);
+  M.cm.forEach((m, k) => m.forEach((v, j) => g[j] += v * M.n[k] / N));
+  const Sb = Array.from({ length: d }, () => Array(d).fill(0));
+  M.cm.forEach((m, k) => { for (let a = 0; a < d; a++) for (let b = 0; b < d; b++) Sb[a][b] += M.n[k] / N * (m[a] - g[a]) * (m[b] - g[b]); });
+  const Li = inv(cholesky(M.S)), A = mm(mm(Li, Sb), tr(Li)), E = jacobi(A);
+  const order = E.val.map((v, i) => [v, i]).sort((x, y) => y[0] - x[0]).slice(0, 3);
+  const LiT = tr(Li), tot = E.val.reduce((s, v) => s + Math.max(v, 0), 0) || 1;
+  return { w: order.map(([, i]) => LiT.map(r => r.reduce((s, v, k) => s + v * E.vec[k][i], 0))), share: order.map(([v]) => Math.max(v, 0) / tot), g };
+}
+function ldaProject(M, ax, x) { const z = x.map((v, j) => (v - M.mu[j]) / M.sd[j] - ax.g[j]); return ax.w.map(w => w.reduce((s, v, j) => s + v * z[j], 0)); }
+
+// second (test) session: band refitted, overlapping movements, slow ramps
+function protocol2(seed) {
+  const r = prng(seed + 517), t0 = [];
+  for (let g = 0; g < 3; g++) for (const lv of ['light', 'medium', 'strong']) t0.push({ gs: [g], lv });
+  if (P.combos) for (const gs of [[0, 2], [1, 2], [0, 2], [1, 2], [0, 1]]) t0.push({ gs, lv: r.u() < .5 ? 'medium' : 'strong' });
+  t0.push({ gs: [0], lv: 'strong', ramp: 1 }, { gs: [2], lv: 'strong', ramp: 1 });
+  for (let i = t0.length - 1; i > 0; i--) { const j = Math.floor(r.u() * (i + 1));[t0[i], t0[j]] = [t0[j], t0[i]]; }
+  let t = 3; return t0.map(x => { const d = x.ramp ? 4 : 2, o = { ...x, g: x.gs.length > 1 ? 3 : x.gs[0], start: t, end: t + d }; t += d + 2.5 + (r.u() - .5); return o; });
+}
+function shiftedMix(seed, amt) { const r = prng(seed + 31); return MIX0.map((row, g) => row.map((v, c) => Math.max(0.02, v * (1 + amt * 0.6 * (2 * r.u() - 1)) + (c !== g ? amt * 0.2 * r.u() : 0)))); }
+function buildTest() {
+  const labels = protocol2(P.seed), N = Math.round((labels.at(-1).end + 3) * FS), src = new Source(P, P.seed + 1000, shiftedMix(P.seed, P.shift));
+  for (const l of labels) {
+    const a = Math.round((l.start + P.react) * FS), b = Math.round((l.end + P.react * 0.5) * FS);
+    if (l.ramp) { const st = 20; for (let k = 0; k < st; k++) { const tg = [0, 0, 0]; l.gs.forEach(g => tg[g] = LV[l.lv] * (k + 1) / st); src.push(tg, a + Math.round(k * (b - a) / st)); } }
+    else src.intent(l.gs, LV[l.lv], a);
+    src.intent(-1, 0, b);
+  }
+  const x = [0, 1, 2].map(() => new Float64Array(N)), tact = [0, 1, 2].map(() => new Float32Array(N)), cue = new Int8Array(N).fill(-1);
+  for (let i = 0; i < N; i += 4000) { const n = Math.min(4000, N - i), o = src.gen(n); for (let c = 0; c < 3; c++) { x[c].set(o.x[c], i); tact[c].set(o.act[c], i); } }
+  for (const l of labels) cue.fill(l.g, Math.round(l.start * FS), Math.round(l.end * FS));
+  return { x, tact, cue, labels, N };
+}
+
+// simulated video labels: a face tracker sees each movement only partly, late, at 30 fps, with noise
+function videoTrack(D, seed) {
+  const fr = FS / 30, nf = Math.ceil(D.N / fr), r = prng(seed + 77), vis = [P.vBrow, P.vBrow, P.vJaw], lag = Math.round(P.vLag * FS);
+  return [0, 1, 2].map(g => { const v = new Float32Array(nf); let nz = 0; for (let f = 0; f < nf; f++) { const i = Math.max(0, Math.round(f * fr) - lag); nz = 0.6 * nz + 0.4 * r.n(); v[f] = Math.max(0, vis[g] * D.tact[g][Math.min(i, D.N - 1)] / 300 + P.vNoise * nz); } return v; });
+}
+const vidAt = (V, e) => V.map(v => v[Math.min(v.length - 1, Math.floor(e / (FS / 30)))]);
+
+function featuresOf(D) {
+  const pre = preChain(P), env = makeEnv(P);
+  D.filt = D.x.map((x, c) => { const y = Float64Array.from(x); pre.run(y, c); return y; });
+  D.env = D.filt.map((x, c) => env.run(x, c));
+  const w = Math.round(P.win * FS), h = Math.round(P.hop * FS); D.F = []; D.Ft = [];
+  for (let e = w; e <= D.N; e += h) { D.F.push(featVec(D.filt, e, w, P.feats)); D.Ft.push(e); }
+}
+const labelAt = (D, e) => { const t = e / FS; return D.labels.find(l => t >= l.start && t <= l.end); };
+
+function calibrate(k) {
+  const lab = S.labels, tEnd = (lab[Math.min(k, lab.length) - 1].end + 1.5) * FS;
+  const win = S.Ft.flatMap((e, i) => e > 2 * FS && e < tEnd ? [i] : []);
+  const li = S.idx.filter(i => S.Ft[i] < tEnd), yy = li.map(i => S.ytrue[i]);
+  const cal = { k, sec: tEnd / FS, win };
+  cal.model = new Set(yy).size > 1 ? ldaFit(li.map(i => S.F[i]), yy, P.shrink) : null;
+  // unmixing: each movement's calibrated channel pattern, inverted
+  const rows = GN.map((_, g) => { const r = li.filter(i => S.ytrue[i] === g + 1); return r.length ? [0, 1, 2].map(c => mean(r.map(i => S.env[c][S.Ft[i] - 1] - S.envMu[c]))) : null; });
+  const sc = mean(rows.filter(Boolean).map(r => Math.max(...r))) || 100;
+  cal.Mx = rows.map((r, g) => r || MIX0[g].map(v => v * sc));
+  cal.H = tr(cal.Mx); cal.Hi = inv(cal.H);
+  // Kalman noise from the calibration data itself
+  cal.r0 = S.envSd; cal.kap = isNaN(S.ripple) ? 0.2 : S.ripple;
+  cal.rFix = [0, 1, 2].map(c => cal.r0[c] ** 2 + (cal.kap * mean(cal.Mx.map(r => r[c]))) ** 2);
+  // ridge regression on features, labels from truth or simulated video
+  const X = win.map(i => S.F[i]), d = X[0].length, mu = Array(d).fill(0), sd = Array(d).fill(0);
+  X.forEach(r => r.forEach((v, j) => mu[j] += v / X.length)); X.forEach(r => r.forEach((v, j) => sd[j] += (v - mu[j]) ** 2 / X.length)); sd.forEach((v, j) => sd[j] = Math.sqrt(v) + 1e-9);
+  const Z = X.map(r => [...r.map((v, j) => (v - mu[j]) / sd[j]), 1]);
+  let shift = 0;
+  if (P.lab === 'video') {
+    S.vid = S.vid || videoTrack(S, P.seed);
+    if (P.vAlign) {               // find the video delay by cross-correlating summed envelope with summed video label
+      const a = win.map(i => S.env.reduce((s, e, c) => s + e[S.Ft[i] - 1] - S.envMu[c], 0)), best = [-Infinity, 0];
+      for (let L = 0; L <= 0.6 * FS; L += Math.round(P.hop * FS / 2)) { const b = win.map(i => vidAt(S.vid, S.Ft[i] + L).reduce((s, v) => s + v, 0)); const c = corr(a, b); if (c > best[0]) { best[0] = c; best[1] = L; } }
+      shift = best[1];
+    }
+  }
+  cal.vShift = shift;
+  const Y = win.map(i => P.lab === 'video' ? vidAt(S.vid, S.Ft[i] + shift) : [0, 1, 2].map(g => S.tact[g][S.Ft[i] - 1] / 300));
+  const A = tr(Z), AtA = mm(A, Z); for (let j = 0; j < d; j++) AtA[j][j] += P.ridge * X.length / 100;
+  cal.reg = { mu, sd, W: mm(mm(inv(AtA), A), Y) };
+  // scale for the cue-calibrated decoders: cued effort level ↔ output
+  cal.scale = { lda: [1, 1, 1], unmix: [1, 1, 1], kal: [1, 1, 1] };
+  const out = decode(S, cal), tw = win.filter(i => { const l = labelAt(S, S.Ft[i]); return l && S.Ft[i] / FS > l.start + P.react + 0.3; });
+  for (const m of ['lda', 'unmix', 'kal']) cal.scale[m] = [0, 1, 2].map(g => { let so = 0, sl = 0; for (const i of tw) { const l = labelAt(S, S.Ft[i]); if (l.g !== g) continue; so += out[m][i][g]; sl += LV[l.lv] / 300; } return so > 1e-9 && sl ? so / sl : 1; });
+  return cal;
+}
+function corr(a, b) { const ma = mean(a), mb = mean(b); let s = 0, x = 0, y = 0; for (let i = 0; i < a.length; i++) { s += (a[i] - ma) * (b[i] - mb); x += (a[i] - ma) ** 2; y += (b[i] - mb) ** 2; } return s / (Math.sqrt(x * y) || 1); }
+
+function decode(D, cal) {
+  const n = D.Ft.length, o = { lda: [], unmix: [], kal: [], reg: [] }, sc = cal.scale || { lda: [1, 1, 1], unmix: [1, 1, 1], kal: [1, 1, 1] };
+  const map = cal.model ? makeMapper(P, S.best, S.restLv, S.fullLv) : null;
+  let x = [0, 0, 0], Pk = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+  const rho = 0.98, q2 = P.kq ** 2;
+  for (let i = 0; i < n; i++) {
+    const e = D.Ft[i], y = [0, 1, 2].map(c => D.env[c][e - 1] - S.envMu[c]);
+    // 1. LDA picks one movement, envelope sets its level
+    const v = map ? map(ldaPredict(cal.model, D.F[i]), D.env.map(z => z[e - 1])).val : [0, 0, 0];
+    o.lda.push(v.map((u, g) => u / sc.lda[g]));
+    // 2. unmixing: a = H⁻¹ y
+    const a = cal.Hi.map(r => r.reduce((s, w, c) => s + w * y[c], 0));
+    o.unmix.push(a.map((u, g) => Math.max(0, u) / sc.unmix[g]));
+    // 3. Kalman: state = activations, random walk with leak, observation y = H a + noise
+    x = x.map(u => rho * u); Pk = Pk.map((r, i2) => r.map((u, j) => rho * rho * u + (i2 === j ? q2 : 0)));
+    const R = P.kR === 'adaptive' ? [0, 1, 2].map(c => cal.r0[c] ** 2 + (cal.kap * Math.max(y[c], 0)) ** 2) : cal.rFix;
+    const HP = mm(cal.H, Pk), Sm = mm(HP, tr(cal.H)).map((r, i2) => r.map((u, j) => u + (i2 === j ? R[i2] : 0)));
+    const K = mm(mm(Pk, tr(cal.H)), inv(Sm)), inn = y.map((u, c) => u - cal.H[c].reduce((s, h, g) => s + h * x[g], 0));
+    x = x.map((u, g) => Math.max(0, u + K[g].reduce((s, kk, c) => s + kk * inn[c], 0)));
+    const KH = mm(K, cal.H); Pk = mm(KH.map((r, i2) => r.map((u, j) => (i2 === j ? 1 : 0) - u)), Pk);
+    o.kal.push(x.map((u, g) => u / sc.kal[g]));
+    // 4. ridge regression from features
+    const z = [...D.F[i].map((u, j) => (u - cal.reg.mu[j]) / cal.reg.sd[j]), 1];
+    o.reg.push([0, 1, 2].map(g => Math.max(0, z.reduce((s, u, j) => s + u * cal.reg.W[j][g], 0))));
+  }
+  return o;
+}
+function score(D, out) {
+  const ks = D.Ft.flatMap((e, i) => e > 2 * FS ? [i] : []), T = (i, g) => D.tact[g][D.Ft[i] - 1] / 300, hop = P.hop * 1000;
+  const r2 = [0, 1, 2].map(g => { const t = ks.map(i => T(i, g)), m = mean(t); let se = 0, st = 0; ks.forEach((i, k) => { se += (out[i][g] - t[k]) ** 2; st += (t[k] - m) ** 2; }); return 1 - se / (st || 1); });
+  const combo = []; for (const l of D.labels) if (l.gs.length > 1) { const w = ks.filter(i => D.Ft[i] / FS > l.start + P.react + 0.3 && D.Ft[i] / FS < l.end); for (const g of l.gs) { const so = mean(w.map(i => out[i][g])), st = mean(w.map(i => T(i, g))); if (st > 0.01) combo.push(Math.min(1.5, so / st)); } }
+  const rest = ks.filter(i => [0, 1, 2].every(g => T(i, g) < 0.01)), fa = mean(rest.map(i => Math.max(...out[i])));
+  const lag = median([0, 1, 2].map(g => { const t = ks.map(i => T(i, g)); let bL = 0, bc = -2; for (let L = 0; L <= 10; L++) { const c = corr(t.slice(0, t.length - L), ks.slice(L).map(i => out[i][g])); if (c > bc) { bc = c; bL = L; } } return bL * hop; }));
+  return { r2, r2m: mean(r2), combo: combo.length ? mean(combo) : NaN, fa, lag };
+}
+function analyseTest() {
+  const T = buildTest(); featuresOf(T); S.T = T; S.vid = null;
+  T.vid = P.lab === 'video' ? videoTrack(T, P.seed + 5) : null;
+  const cal = calibrate(P.trainK); T.cal = cal; T.out = decode(T, cal);
+  T.sc = Object.fromEntries(METH.map(m => [m.id, score(T, T.out[m.id])]));
+  // the same, with less calibration data
+  const ksz = [2, 3, 4, 6, 9, 12, 18].filter(k => k <= S.labels.length);
+  T.size = ksz.map(k => { const c = calibrate(k), o = decode(T, c); return { sec: c.sec, k, r: Object.fromEntries(METH.map(m => [m.id, score(T, o[m.id]).r2m])) }; });
+  T.Z3 = S.model ? T.Ft.map((e, i) => { const l = labelAt(T, e); return l && l.gs.length > 1 && e / FS > l.start + P.react + 0.3 ? ldaProject(S.model, S.axes, T.F[i]) : null; }) : [];
+}
+
+// drawing for the bench and the latent view
+function drawLatent(g, w, h, C) {
+  const Z = S.Z3, y = S.ytrue, keep = new Set(S.idx), pts = [];
+  for (const i of keep) pts.push([Z[i], C[y[i]], .55]);
+  if (S.T) S.T.Z3.forEach(z => z && pts.push([z, css('--ink'), .9]));
+  const sd = [0, 1, 2].map(k => std([...keep].map(i => Z[i][k])) || 1), s = Math.min(w, h) / 9;
+  const cy = Math.cos(P.yaw), sy = Math.sin(P.yaw), cp = Math.cos(P.pitch), sp = Math.sin(P.pitch);
+  const prj = v => { const a = v[0] / sd[0], b = v[1] / sd[1], c = v[2] / sd[2], x1 = cy * a + sy * c, z1 = -sy * a + cy * c, y1 = cp * b - sp * z1, z2 = sp * b + cp * z1, f = 1 / (1 + z2 * 0.06); return [w / 2 + x1 * s * f, h / 2 - y1 * s * f, z2]; };
+  g.lineWidth = 1; [[3, 0, 0], [0, 3, 0], [0, 0, 3]].forEach((ax, k) => { const o = prj([0, 0, 0]), p = prj(ax.map((v, j) => v * sd[j])); g.strokeStyle = css('--mute'); g.beginPath(); g.moveTo(o[0], o[1]); g.lineTo(p[0], p[1]); g.stroke(); label(g, `LD${k + 1} (${Math.round(S.axes.share[k] * 100)}%)`, p[0] + 4, p[1]); });
+  pts.map(([v, c, al]) => [prj(v), c, al]).sort((a, b) => b[0][2] - a[0][2]).forEach(([p, c, al]) => { g.globalAlpha = al; g.fillStyle = c; g.fillRect(p[0] - 1.5, p[1] - 1.5, 3, 3); });
+  g.globalAlpha = 1;
+  label(g, 'Drag to rotate. Colours: rest, brow up, brow down, jaw (training windows).' + (S.T ? ' Dark points: overlapping movements from session 2.' : ''), 8, 16);
+}
+function recView() { const N = S.T.N, sp = P.span ? Math.min(P.span * FS, N) : N, a = Math.round(Math.min(P.pos, 1) * (N - sp)); return { a, b: a + sp }; }
+function drawRecon(g, w, h, C) {
+  const T = S.T, { a, b } = recView(), ls = lanes(g, w, h - 16, 3), ink = css('--ink');
+  ls.forEach((ln, gi) => {
+    shade(g, w, ln, T.cue, a, b, C);
+    g.fillStyle = css('--line'); g.fillRect(0, ln.y + ln.h - 1, w, 1);
+    const pad = 4, H = ln.h - 2 * pad - 14, Y = v => ln.y + 16 + H - Math.min(v, 1.4) / 1.4 * H;
+    g.fillStyle = css('--c0'); g.globalAlpha = .35; g.beginPath(); g.moveTo(0, Y(0));
+    for (let px = 0; px <= w; px += 2) g.lineTo(px, Y(T.tact[gi][Math.min(T.N - 1, a + Math.floor(px / w * (b - a)))] / 300));
+    g.lineTo(w, Y(0)); g.fill(); g.globalAlpha = 1;
+    if (T.vid) { g.strokeStyle = css('--m4'); g.setLineDash([3, 3]); g.lineWidth = 1; g.beginPath(); let st = 0; for (let px = 0; px <= w; px += 2) { const v = vidAt(T.vid, a + Math.floor(px / w * (b - a)))[gi]; st ? g.lineTo(px, Y(v)) : g.moveTo(px, Y(v)); st = 1; } g.stroke(); g.setLineDash([]); }
+    METH.forEach(m => { g.strokeStyle = css(m.col); g.lineWidth = 1.6; g.beginPath(); let st = 0; T.Ft.forEach((e, i) => { if (e < a || e > b) return; const x = (e - a) / (b - a) * w; st ? g.lineTo(x, Y(T.out[m.id][i][gi])) : g.moveTo(x, Y(T.out[m.id][i][gi])); st = 1; }); g.stroke(); });
+    label(g, `${GN2[gi]}  ·  grey area: true activation (1 = strong)`, 4, ln.y + 13, ink);
+  });
+  const sec = (b - a) / FS; g.fillStyle = css('--mute'); for (let s2 = Math.ceil(a / FS / 5) * 5; s2 <= b / FS; s2 += 5) { const x = (s2 - a / FS) / sec * w; g.fillRect(x, h - 4, 1, 4); g.fillText(`${s2} s`, x + 3, h - 6); }
+}
+function drawReconBottom(g, w, h) {
+  const T = S.T, ink = css('--ink');
+  if (P.recBot === 'size') {
+    const X0 = 40, X1 = w - 10, Y0 = 12, Y1 = h - 36, xs = T.size.map(s => s.sec), xmax = Math.max(...xs), X = v => X0 + v / xmax * (X1 - X0), Y = v => Y1 - Math.max(-0.2, Math.min(1, v)) / 1 * (Y1 - Y0);
+    g.strokeStyle = css('--line'); g.strokeRect(X0, Y0, X1 - X0, Y1 - Y0);
+    [0, .5, 1].forEach(v => label(g, v.toFixed(1), 8, Y(v) + 4));
+    g.save(); g.beginPath(); g.rect(X0, Y0 - 3, X1 - X0, Y1 - Y0 + 6); g.clip();
+    METH.forEach(m => { g.strokeStyle = css(m.col); g.lineWidth = 2; g.beginPath(); T.size.forEach((s, k) => { const x = X(s.sec), y = Y(s.r[m.id]); k ? g.lineTo(x, y) : g.moveTo(x, y); g.fillStyle = css(m.col); g.fillRect(x - 2, y - 2, 4, 4); }); g.stroke(); });
+    g.restore();
+    T.size.forEach(s => label(g, `${s.k}`, X(s.sec) - 3, Y1 + 14));
+    label(g, `R² on session 2 against cued gestures used for calibration (2 s each, ${xmax.toFixed(0)} s of recording at ${T.size.at(-1).k})`, X0, h - 3);
+    return;
+  }
+  const cols = [['R² (fit to true activation)', s => s.r2m, 1], ['Overlap captured', s => s.combo, 1], ['False level at rest', s => s.fa, 0.5]];
+  const cw = (w - 10) / cols.length;
+  cols.forEach(([t, f, mx], k) => {
+    const x0 = 5 + k * cw; label(g, t, x0, 14, ink);
+    METH.forEach((m, j) => { const v = f(T.sc[m.id]), y = 24 + j * ((h - 28) / 4), bh = (h - 28) / 4 - 6, bw = (cw - 60) * Math.max(0, Math.min(v / mx, 1)); g.fillStyle = css('--zone'); g.fillRect(x0, y, cw - 60, bh); g.fillStyle = css(m.col); g.fillRect(x0, y, isNaN(v) ? 0 : bw, bh); label(g, isNaN(v) ? '–' : (k === 0 ? v.toFixed(2) : `${Math.round(v * 100)}%`), x0 + cw - 54, y + bh / 2 + 4, ink); });
+  });
 }
 
 // ===================================================================== live mode
@@ -476,13 +749,15 @@ function axis(g, w, h, a, b) {
   const sec = (b - a) / FS, stepS = sec > 40 ? 10 : sec > 15 ? 5 : sec > 6 ? 2 : 1, s0 = (L ? -L.span : a / FS);
   for (let s = Math.ceil(s0 / stepS) * stepS; s <= s0 + sec; s += stepS) { const x = (s - s0) / sec * w; g.fillRect(x, h - 4, 1, 4); g.fillText(`${s.toFixed(0)} s`, x + 3, h - 6); }
 }
-function colors() { return [css('--c0'), css('--c1'), css('--c2'), css('--c3')]; }
+function colors() { return [css('--c0'), css('--c1'), css('--c2'), css('--c3'), css('--c4')]; }
 
 function drawMain() {
   const D = L || S, { g, w, h } = prep(cv), { a, b } = view(), C = colors(), ink = css('--ink'), mute = css('--mute');
   const labs = L ? L.truth : S.cue;
   const st = P.stage;
   if (st === 'channels') return drawScatter(g, w, h, C);
+  if (st === 'classifier' && P.clsView === 'latent' && S.Z3) return drawLatent(g, w, h, C);
+  if (st === 'recon') { if (S.T) drawRecon(g, w, h, C); else label(g, 'Needs the synthetic session.', 8, 20); return; }
   const ls = lanes(g, w, h - 16, 3);
   ls.forEach((ln, c) => {
     shade(g, w, ln, labs, a, b, C);
@@ -546,6 +821,7 @@ function drawSecond() {
     });
     return;
   }
+  if (st === 'recon') { if (S.T) drawReconBottom(g, w, h); return; }
   if (st === 'classifier' || st === 'pedal') {
     const preds = L ? L.pred : S.pred, peds = L ? L.ped : S.ped;
     if (!preds) { label(g, 'Needs a labelled session (synthetic data).', 8, 20); return; }
@@ -581,7 +857,7 @@ const STAGES = [
   { id: 'features', name: 'Features', st: 'built', sl: 'Built' },
   { id: 'classifier', name: 'Classifier', st: 'built', sl: 'Offline only' },
   { id: 'pedal', name: 'Pedal value', st: 'proto', sl: 'Prototype' },
-  { id: 'recon', name: 'Movement reconstruction', st: 'none', sl: 'Not started', planned: 1 },
+  { id: 'recon', name: 'Decoder bench', st: 'proto', sl: 'Sketch, synthetic' },
   { id: 'link', name: 'Link to pedal', st: 'none', sl: 'Not started', planned: 1 },
 ];
 const rail = document.getElementById('rail');
@@ -591,12 +867,12 @@ const slider = (id, lab, min, max, step, fmt) => `<div class="ctl"><label for="$
 const select = (id, lab, opts) => `<div class="ctl"><label for="${id}">${lab}</label><select id="${id}">${opts.map(([v, t]) => `<option value="${v}"${String(P[id]) === String(v) ? ' selected' : ''}>${t}</option>`).join('')}</select></div>`;
 const metric = (v, t) => `<div class="metric"><b>${v}</b><small>${t}</small></div>`;
 const f1 = v => (+v).toFixed(1), f0 = v => (+v).toFixed(0), f2 = v => (+v).toFixed(2), ms = v => `${Math.round(v * 1000)} ms`;
-const FMT = { hum: v => `${f0(v)} µV`, noise: v => `${f1(v)} µVrms`, xtalk: v => `${f2(v)}×`, react: ms, hp: v => `${f0(v)} Hz`, lp: v => `${f0(v)} Hz`, envFc: v => `${f1(v)} Hz`, rmsWin: ms, win: ms, hop: ms, shrink: f2, hold: v => `${v} windows`, attack: ms, release: ms };
+const FMT = { hum: v => `${f0(v)} µV`, noise: v => `${f1(v)} µVrms`, xtalk: v => `${f2(v)}×`, react: ms, hp: v => `${f0(v)} Hz`, lp: v => `${f0(v)} Hz`, envFc: v => `${f1(v)} Hz`, rmsWin: ms, win: ms, hop: ms, shrink: f2, hold: v => `${v} windows`, attack: ms, release: ms, shift: v => `${Math.round(v * 100)}%`, trainK: v => `${v} cued gestures`, kq: f2, ridge: f1, vLag: ms, vNoise: f2, vBrow: v => `${Math.round(v * 100)}%`, vJaw: v => `${Math.round(v * 100)}%` };
 
 function panel() {
   const s = P.stage, side = document.getElementById('side'), R = S;
   const leg = document.getElementById('legend'); const C = ['rest', 'brow', 'frown', 'jaw'];
-  leg.innerHTML = s === 'channels' ? C.map((n, i) => `<span><i style="background:var(--c${i})"></i>${n}</span>`).join('') : `<span>Shading: ${L ? 'what the simulated wearer is doing' : 'cue'}</span>` + C.slice(1).map((n, i) => `<span><i style="background:var(--c${i + 1})"></i>${n}</span>`).join('');
+  leg.innerHTML = s === 'recon' ? `<span>Shading: cue</span>` + ['brow up', 'brow down', 'jaw', 'two at once'].map((n, i) => `<span><i style="background:var(--c${i + 1})"></i>${n}</span>`).join('') : s === 'channels' ? C.map((n, i) => `<span><i style="background:var(--c${i})"></i>${n}</span>`).join('') : `<span>Shading: ${L ? 'what the simulated wearer is doing' : 'cue'}</span>` + C.slice(1).map((n, i) => `<span><i style="background:var(--c${i + 1})"></i>${n}</span>`).join('');
   let h = '';
   if (s === 'raw') h = `<h2>Raw samples</h2><p>The ADS1298 reads each electrode pair 4000 times a second at gain 6: ±400 mV range, 0.048 µV per step. Electrode offset and drift are far bigger than the muscle signal, which rides on top as fuzz.</p>
     ${R.real ? '<p class="note">Recorded data: the source controls only apply to synthetic data.</p>' : ''}
@@ -623,7 +899,9 @@ function panel() {
     <div class="ctl"><label>Features the classifier uses</label>${Object.entries(FEATS).map(([k, t]) => `<label style="justify-content:flex-start;font-weight:400"><input type="checkbox" class="fchk" value="${k}" ${P.feats.includes(k) ? 'checked' : ''}> ${t}</label>`).join('')}</div>
     <div class="metrics">${metric(R.F.length, 'windows')}${metric(R.cv ? `${(R.cv.bal * 100).toFixed(0)}%` : '–', 'classifier balanced accuracy with these features')}</div>`;
   else if (s === 'classifier') h = R.cv ? `<h2>Gesture classifier</h2><p>Linear discriminant analysis: each class (rest, brow, frown, jaw) is a cloud in feature space with a shared shape; each window goes to the most likely cloud. Scored on the repetition it wasn't trained on.</p>
+    ${select('clsView', 'Main view', [['traces', 'Envelopes over time'], ['latent', 'Latent space (3-D, LDA axes)']])}
     ${slider('shrink', 'Shrinkage', 0, 0.9, 0.05, FMT.shrink)}
+    ${P.clsView === 'latent' && R.axes ? `<p class="note">Separating 4 classes needs at most 3 directions. These are them: LD1 to LD3 carry ${R.axes.share.map(v => Math.round(v * 100) + '%').join(', ')} of the class separation. They are chosen to pull the gestures apart, so they are not muscles. Dark points are windows where two movements overlap (session 2): they land between or beyond the clouds, and LDA must still force them into one class.</p>` : ''}
     <div class="metrics">${metric(`${(R.cv.acc * 100).toFixed(0)}%`, 'accuracy, held-out repetition')}${metric(`${(R.cv.bal * 100).toFixed(0)}%`, 'balanced accuracy')}</div>
     <div class="scroll"><table><tr><th>true ↓ / predicted →</th>${CLS.map(c => `<th>${c}</th>`).join('')}</tr>${R.cv.conf.map((r, i) => `<tr><th>${CLS[i]}</th>${r.map((v, j) => `<td style="${i === j ? 'font-weight:600' : v ? 'color:var(--warn)' : ''}">${v}</td>`).join('')}</tr>`).join('')}</table></div>
     <p class="note">Status: offline only. It trains on a labelled session; live mode reuses that model. Errors cluster at gesture edges, where a window straddles rest and activity.</p>` : `<h2>Gesture classifier</h2><p>Needs gesture labels. Switch back to synthetic data.</p>`;
@@ -631,13 +909,28 @@ function panel() {
     <div class="pedal" id="knobs"></div>
     ${slider('hold', 'Debounce', 1, 8, 1, FMT.hold)}${slider('attack', 'Attack', 0.01, 0.5, 0.01, FMT.attack)}${slider('release', 'Release', 0.05, 1.5, 0.05, FMT.release)}
     <p class="note">The mapping (brow → filter sweep, frown → drive, jaw → a third control) is a placeholder; nothing is decided or tuned.</p>` : `<h2>Pedal value</h2><p>Needs gesture labels. Switch back to synthetic data.</p>`;
-  else if (s === 'recon') h = `<h2>Movement reconstruction <small class="chip">not started</small></h2><p>The idea: estimate continuously what each muscle is doing (brow height, jaw force) instead of picking one gesture at a time. Then several controls could move together and smoothly.</p><p>Likely routes: regression from features to a measured movement (needs a reference such as video or a force sensor during recording), or non-negative matrix factorisation of the channel envelopes into muscle activations.</p><p class="note">Nothing in the code does this yet.</p>`;
+  else if (s === 'recon') h = R.T ? (() => { const T = R.T, sc = T.sc; return `<h2>Decoder bench <small class="chip st-proto">sketch</small></h2><p>Four ways to get brow up, brow down and jaw clench as three continuous values that can move together. Each is calibrated on session 1 (cued single gestures) and tested on session 2: the band refitted, overlapping movements and two slow ramps.</p>
+    <div class="legend">${METH.map(m => `<span><i class="sw" style="background:var(${m.col})"></i>${m.name}</span>`).join('')}${T.vid ? '<span><i class="sw" style="background:repeating-linear-gradient(90deg,var(--m4) 0 3px,transparent 3px 6px)"></i>video label</span>' : ''}</div>
+    <div class="scroll"><table class="mt"><tr><th></th><th>R²</th><th>overlap</th><th>rest</th><th>lag</th></tr>${METH.map(m => `<tr><td style="color:var(${m.col});font-weight:600">${m.name}</td><td>${sc[m.id].r2m.toFixed(2)}</td><td>${isNaN(sc[m.id].combo) ? '–' : Math.round(sc[m.id].combo * 100) + '%'}</td><td>${Math.round(sc[m.id].fa * 100)}%</td><td>${Math.round(sc[m.id].lag)} ms</td></tr>`).join('')}</table></div>
+    <p class="note">R²: fit to the true activation, averaged over the three movements. Overlap: share of each movement recovered while two are held together. Rest: false level when nothing is held. Lag: delay behind the true activation, on top of the 200 ms window.</p>
+    ${select('recBot', 'Bottom view', [['scores', 'Scores'], ['size', 'Score vs calibration data']])}
+    <h3>Session 2</h3>
+    ${slider('shift', 'Band shift between sessions', 0, 1, 0.05, FMT.shift)}${select('combos', 'Overlapping movements', [[1, 'Included'], [0, 'Single gestures only']])}
+    <h3>Calibration</h3>
+    ${slider('trainK', 'Calibration used', 2, R.labels.length, 1, FMT.trainK)}
+    <p class="note">${T.cal.sec.toFixed(0)} s of session 1.</p>
+    <h3>Kalman</h3>
+    ${slider('kq', 'How fast muscles may change (process noise)', 0.02, 0.6, 0.01, FMT.kq)}${select('kR', 'Measurement noise', [['adaptive', 'Grows with effort (EMG-like)'], ['fixed', 'Fixed (textbook Kalman)']])}
+    <h3>Regression</h3>
+    ${select('lab', 'Training labels', [['video', 'Simulated video face tracker'], ['truth', 'True activation (ideal sensor)']])}${slider('ridge', 'Ridge penalty', 0, 20, 0.5, FMT.ridge)}
+    ${P.lab === 'video' ? `${slider('vBrow', 'Brows visible to the tracker', 0, 1, 0.05, FMT.vBrow)}${slider('vJaw', 'Jaw clench visible to the tracker', 0, 1, 0.05, FMT.vJaw)}${slider('vLag', 'Movement shows on video after EMG', 0, 0.5, 0.01, FMT.vLag)}${slider('vNoise', 'Tracker noise', 0, 0.4, 0.01, FMT.vNoise)}${select('vAlign', 'Align video to EMG', [[1, 'By cross-correlation'], [0, 'Not aligned']])}<p class="note">Delay found by alignment: ${Math.round(T.cal.vShift / FS * 1000)} ms. A clench barely moves the face, so its label is weak and the regression learns a weak jaw.</p>` : ''}
+    <p class="note">Synthetic data mixes muscles linearly with a fixed crosstalk matrix, which flatters unmixing, Kalman and linear regression. Use this to see how each method fails, not to pick a winner.</p>`; })() : `<h2>Decoder bench</h2><p>Needs the synthetic session.</p>`;
   else if (s === 'link') h = `<h2>Link to the pedal <small class="chip">not started</small></h2><p>The bring-up firmware has no wireless. The plan in the project is BLE from the headband to the pedal unit, carrying a few 0–1 values at around 50–100 Hz. The pedal maps them to effect parameters.</p><p class="note">Nothing in the code does this yet.</p>`;
   side.innerHTML = h;
   rail.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.s === s)));
   document.getElementById('srcTag').textContent = S.real ? 'RECORDED DATA' : 'SYNTHETIC DATA';
   document.getElementById('srcTag').className = 'src' + (S.real ? ' real' : '');
-  const hasSecond = !['recon', 'link'].includes(s);
+  const hasSecond = s !== 'link';
   cv2.classList.toggle('hide', !hasSecond);
 }
 function knobs() {
@@ -654,20 +947,25 @@ function arc(cx, cy, r, a0, a1) { if (a1 - a0 < 0.5) return ''; const p = a => [
 // ===================================================================== wiring
 let timer = null;
 function recompute(rebuildPanel = true) { analyse(); if (rebuildPanel) panel(); drawAll(); save(); }
-function drawAll() { if (!S) return; drawMain(); if (P.stage !== 'recon' && P.stage !== 'link') drawSecond(); knobs(); }
+function drawAll() { if (!S) return; drawMain(); if (P.stage !== 'link') drawSecond(); knobs(); }
 function schedule() { clearTimeout(timer); timer = setTimeout(() => { recompute(false); refreshPanelValues(); }, 140); }
 function refreshPanelValues() { const active = document.activeElement?.id; panel(); if (active && document.getElementById(active)) document.getElementById(active).focus(); }
-rail.addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; P.stage = b.dataset.s; panel(); drawAll(); save(); });
+rail.addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; P.stage = b.dataset.s; if (needTest() && !S.T) analyseTest(); panel(); drawAll(); save(); });
 document.getElementById('side').addEventListener('input', e => {
   const t = e.target;
   if (t.classList.contains('fchk')) { P.feats = [...document.querySelectorAll('.fchk:checked')].map(c => c.value); if (!P.feats.length) { P.feats = ['rms']; } schedule(); return; }
   if (!(t.id in P)) return;
-  P[t.id] = t.type === 'range' || t.id === 'dc' || t.id === 'notch' || t.id === 'mains' ? +t.value : t.value;
+  P[t.id] = t.type === 'range' || ['dc', 'notch', 'mains', 'combos', 'vAlign'].includes(t.id) ? +t.value : t.value;
   const v = document.getElementById(t.id + 'V'); if (v && FMT[t.id]) v.textContent = FMT[t.id](P[t.id]);
-  if (t.id === 'env') { recompute(); return; }
+  if (t.id === 'env' || t.id === 'lab' || t.id === 'recBot') { recompute(); return; }
+  if (t.id === 'clsView') { if (needTest() && !S.T) analyseTest(); panel(); drawAll(); save(); return; }
   if (L && ['hum', 'noise', 'xtalk', 'react', 'dc', 'mains', 'hp', 'lp', 'notch', 'env', 'envFc', 'rmsWin', 'win', 'hop'].includes(t.id)) startLive();
   schedule();
 });
+let drag = null;
+cv.addEventListener('pointerdown', e => { if (P.stage !== 'classifier' || P.clsView !== 'latent') return; drag = [e.clientX, e.clientY, P.yaw, P.pitch]; cv.setPointerCapture?.(e.pointerId); });
+cv.addEventListener('pointermove', e => { if (!drag) return; P.yaw = drag[2] + (e.clientX - drag[0]) / 120; P.pitch = Math.max(-1.4, Math.min(1.4, drag[3] + (e.clientY - drag[1]) / 120)); drawMain(); });
+cv.addEventListener('pointerup', () => { drag = null; save(); });
 const scrub = document.getElementById('scrub'), span = document.getElementById('span'), play = document.getElementById('play'), liveB = document.getElementById('live');
 scrub.addEventListener('input', () => { P.pos = scrub.value / 1000; drawAll(); });
 span.addEventListener('change', () => { P.span = +span.value; drawAll(); save(); });
